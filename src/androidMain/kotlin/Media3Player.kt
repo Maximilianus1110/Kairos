@@ -81,6 +81,7 @@ internal fun KairosPlayer(
     var nightModeRequested by remember { mutableStateOf(nightModeEnabled) }
     var nightModeStatus by remember { mutableStateOf(NightModeStatus.OFF) }
     var controlsVisible by remember { mutableStateOf(true) }
+    var openOnTimeline by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf<PlayerMenu?>(null) }
     var countdown by remember { mutableIntStateOf(0) }
@@ -262,10 +263,14 @@ internal fun KairosPlayer(
         if (controlsVisible && playing && !ended && error == null && menu == null) {
             delay(5_000)
             controlsVisible = false
+            openOnTimeline = false
         }
     }
     LaunchedEffect(controlsVisible) {
-        if (!controlsVisible) videoFocus.requestFocus()
+        if (!controlsVisible) {
+            withFrameNanos { }
+            videoFocus.focusSafely()
+        }
     }
     LaunchedEffect(ended, hasNext, autoPlayNext, autoNextCancelled) {
         if (ended && hasNext && autoPlayNext && !autoNextCancelled) {
@@ -278,7 +283,16 @@ internal fun KairosPlayer(
         } else countdown = 0
     }
 
-    BackHandler { if (menu != null) menu = null else onClose() }
+    BackHandler {
+        when {
+            menu != null -> menu = null
+            controlsVisible && error == null && !ended -> {
+                controlsVisible = false
+                openOnTimeline = false
+            }
+            else -> onClose()
+        }
+    }
 
     fun seekTo(position: Long) {
         if (!player.isCurrentMediaItemSeekable) return
@@ -307,6 +321,7 @@ internal fun KairosPlayer(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { key ->
             if (key.type != KeyEventType.KeyDown || menu != null) return@onPreviewKeyEvent false
             val wasHidden = !controlsVisible
+            if (wasHidden) openOnTimeline = key.key == Key.DirectionLeft || key.key == Key.DirectionRight
             showControls()
             when (key.key) {
                 Key.MediaPlayPause -> { togglePlayback(); true }
@@ -340,7 +355,8 @@ internal fun KairosPlayer(
             playing = playing, loading = buffering && !ended && error == null && sources.isNotEmpty(),
             error = error ?: if (sources.isEmpty()) "Keine abspielbare Quelle gefunden." else null,
             notice = notice,
-            ended = ended, visible = controlsVisible, hasNext = hasNext, hasEpisodes = episodes.isNotEmpty(),
+            ended = ended, visible = controlsVisible, openOnTimeline = openOnTimeline,
+            hasNext = hasNext, hasEpisodes = episodes.isNotEmpty(),
             countdown = countdown,
             segment = segment, nightMode = nightModeStatus, menu = menu,
             onShowControls = ::showControls, onPlayPause = ::togglePlayback,
