@@ -68,10 +68,38 @@ private fun release(token: String): JSONObject? {
     }
 }
 
-private fun downloadAsset(id: Long, token: String, output: File, expectedSize: Long, job: Job?) {
-    var url = URL("$REPO_API/releases/assets/$id")
+private data class ApkDownload(val url: URL, val accept: String, val size: Long)
+
+private fun apkDownload(release: JSONObject, tag: String, token: String): ApkDownload {
+    val assets = release.getJSONArray("assets")
+    val asset = (0 until assets.length()).map(assets::getJSONObject).singleOrNull {
+        it.optString("name") == APK_NAME && it.optString("state") == "uploaded"
+    }
+    if (asset != null) {
+        val id = asset.getLong("id")
+        if (id <= 0) throw UpdateError("Ungültige APK-Angaben im Release.")
+        return ApkDownload(URL("$REPO_API/releases/assets/$id"), "application/octet-stream", asset.getLong("size"))
+    }
+
+    val content = URL("$REPO_API/contents/$tag/$APK_NAME?ref=dev-apks")
+    val metadata = connect(content, "application/vnd.github+json", token)
+    try {
+        if (metadata.responseCode == 404) throw UpdateError("Dieses Release enthält keine Kairos.apk.")
+        if (metadata.responseCode != 200) githubError(metadata.responseCode)
+        val file = JSONObject(metadata.inputStream.bufferedReader().use { it.readText() })
+        if (file.optString("type") != "file") throw UpdateError("Ungültige APK-Angaben im Release.")
+        return ApkDownload(content, "application/vnd.github.raw+json", file.getLong("size"))
+    } finally {
+        metadata.disconnect()
+    }
+}
+
+private fun downloadApk(source: ApkDownload, token: String, output: File, job: Job?) {
+    val expectedSize = source.size
+    if (expectedSize !in 1..MAX_APK_SIZE) throw UpdateError("Die angegebene APK-Größe ist ungültig.")
+    var url = source.url
     repeat(4) { hop ->
-        val connection = connect(url, "application/octet-stream", if (hop == 0) token else null)
+        val connection = connect(url, source.accept, if (hop == 0) token else null)
         try {
             when (val code = connection.responseCode) {
                 200 -> {
@@ -117,19 +145,12 @@ private fun Activity.download(token: String, job: Job?): File? {
     val release = release(token) ?: return null
     val tag = release.getString("tag_name")
     if (!isUpdate(tag, current.versionName.orEmpty())) return null
-    val assets = release.getJSONArray("assets")
-    val asset = (0 until assets.length()).map(assets::getJSONObject).singleOrNull {
-        it.optString("name") == APK_NAME && it.optString("state") == "uploaded"
-    } ?: throw UpdateError("Dieses Release enthält keine Kairos.apk.")
-    val size = asset.getLong("size")
-    val id = asset.getLong("id")
-    if (size !in 1..MAX_APK_SIZE || id <= 0) throw UpdateError("Ungültige APK-Angaben im Release.")
-
+    val source = apkDownload(release, tag, token)
     val directory = File(cacheDir, "updates").apply { mkdirs() }
     val staging = File.createTempFile("kairos-", ".apk", directory)
     val apk = File(directory, APK_NAME)
     try {
-        downloadAsset(id, token, staging, size, job)
+        downloadApk(source, token, staging, job)
         job?.ensureActive()
         val next = packageManager.getPackageArchiveInfo(staging.path, PackageManager.GET_SIGNATURES)
             ?: throw UpdateError("Android kann die heruntergeladene APK nicht lesen.")

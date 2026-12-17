@@ -23,11 +23,11 @@ TV-Test ab Android 7. Eine Kategorie wählen, einen Film starten und mit Zurück
 
 ## Private Entwicklungsupdates
 
-Einmalig Kairos 0.1.1 per `adb install -r Kairos-0.1.1.apk` über die bisherige Debug-APK installieren. Den vorhandenen Signaturschlüssel weiterverwenden. In Kairos **GitHub-Token** öffnen und ein [Fine-grained Personal Access Token](https://github.com/settings/personal-access-tokens/new) für das Repository `Maximilianus1110/Kairos` mit **Contents → Read-only** hinterlegen. Das Token nur am TV eingeben.
+Einmalig Kairos 0.1.2 per `adb install -r Kairos-0.1.2.apk` über die bisherige Debug-APK installieren. Den vorhandenen Signaturschlüssel weiterverwenden. In Kairos **GitHub-Token** öffnen und ein [Fine-grained Personal Access Token](https://github.com/settings/personal-access-tokens/new) für das Repository `Maximilianus1110/Kairos` mit **Contents → Read-only** hinterlegen. Das Token nur am TV eingeben.
 
 Danach **Update prüfen** auswählen und den Android-Installationsdialog bestätigen. Falls Android die Installationsberechtigung anfordert, Kairos erlauben und die Prüfung wiederholen.
 
-Private Entwicklungsstände verwenden einen Tag `vX.Y.Z`, eine höhere `versionCode` und ein Release-Asset `Kairos.apk`. Die Versionsnummer der APK muss zum Tag passen. Die APKs mit demselben lokalen Schlüssel signieren und diesen außerhalb von Git sichern. Kairos prüft Größe, Paketname, Version und Signatur vor dem Installationsdialog.
+Private Entwicklungsstände verwenden einen Tag `vX.Y.Z`, eine höhere `versionCode` und eine `Kairos.apk`. Kairos unterstützt Release-Assets oder die Datei `vX.Y.Z/Kairos.apk` im privaten Branch `dev-apks` desselben Repos. Die APK vor dem GitHub-Release bereitstellen. Die Versionsnummer der APK muss zum Tag passen. Die APKs mit demselben lokalen Schlüssel signieren und diesen außerhalb von Git sichern. Kairos prüft Größe, Paketname, Version und Signatur vor dem Installationsdialog.
 
 ## Herkunft
 
