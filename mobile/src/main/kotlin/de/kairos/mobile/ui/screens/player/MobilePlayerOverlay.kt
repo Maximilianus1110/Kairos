@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +68,7 @@ import de.kairos.mobile.R
 import de.kairos.mobile.ui.components.KairosBottomSheet
 import de.kairos.mobile.ui.components.KairosIconButton
 import de.kairos.mobile.ui.components.KairosPrimaryButton
+import de.kairos.mobile.ui.components.KairosProgressBar
 import de.kairos.mobile.ui.components.KairosSecondaryButton
 import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.mobile.ui.theme.KairosShapes
@@ -74,9 +76,11 @@ import de.kairos.mobile.ui.theme.KairosSpacing
 import de.kairos.mobile.ui.theme.KairosTextStyles
 import de.kairos.shared.player.PlayerFormatters
 import de.kairos.tv.PlaybackSegment
+import kotlin.math.abs
 
 enum class MobilePlayerSheet {
     SOURCES,
+    SPEED,
     AUDIO,
     SUBTITLES,
     EPISODES
@@ -86,6 +90,15 @@ data class GestureHudFeedback(
     val isVolume: Boolean,
     val percent: Int
 )
+
+fun formatSpeedBadge(speed: Float): String {
+    val rounded = (speed * 100f).toInt()
+    return when {
+        rounded % 100 == 0 -> "${rounded / 100},0×"
+        rounded % 10 == 0 -> "${rounded / 100},${(rounded % 100) / 10}×"
+        else -> "${rounded / 100},${(rounded % 100).toString().padStart(2, '0')}×"
+    }
+}
 
 /**
  * Touch-Overlay des mobilen Vollbild-Videoplayers gemäß DESIGN.md Abschnitt 7.8.
@@ -107,6 +120,7 @@ fun MobilePlayerOverlay(
     nextCountdownSec: Int,
     activeSegment: PlaybackSegment?,
     nightModeStatus: MobileNightModeStatus,
+    playbackSpeed: Float,
     seekFeedbackText: String?,
     gestureHud: GestureHudFeedback?,
     onBack: () -> Unit,
@@ -338,6 +352,12 @@ fun MobilePlayerOverlay(
                             onClick = { onOpenSheet(MobilePlayerSheet.SOURCES) }
                         )
                         PlayerBottomAction(
+                            icon = Icons.Outlined.Speed,
+                            label = formatSpeedBadge(playbackSpeed),
+                            active = abs(playbackSpeed - 1.0f) > 0.01f,
+                            onClick = { onOpenSheet(MobilePlayerSheet.SPEED) }
+                        )
+                        PlayerBottomAction(
                             icon = Icons.Outlined.Audiotrack,
                             label = stringResource(R.string.player_audio),
                             onClick = { onOpenSheet(MobilePlayerSheet.AUDIO) }
@@ -441,7 +461,7 @@ fun MobilePlayerOverlay(
             }
         }
 
-        // Helligkeits- / Lautstärke-HUD bei vertikalem Wischen
+        // Helligkeits- / Lautstärke-HUD bei vertikalem Wischen in den eingegrenzten Seitenzonen
         if (gestureHud != null) {
             Row(
                 modifier = Modifier
@@ -449,17 +469,23 @@ fun MobilePlayerOverlay(
                     .statusBarsPadding()
                     .padding(top = 64.dp)
                     .clip(KairosShapes.Chip)
-                    .background(Color.Black.copy(alpha = 0.80f))
+                    .background(Color.Black.copy(alpha = 0.84f))
                     .border(1.dp, KairosColors.Border, KairosShapes.Chip)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
             ) {
                 Icon(
                     imageVector = if (gestureHud.isVolume) Icons.AutoMirrored.Outlined.VolumeUp else Icons.Outlined.Brightness6,
                     contentDescription = null,
                     tint = KairosColors.PrimaryLight,
                     modifier = Modifier.size(20.dp)
+                )
+                KairosProgressBar(
+                    progress = (gestureHud.percent / 100f).coerceIn(0f, 1f),
+                    modifier = Modifier
+                        .width(86.dp)
+                        .clip(KairosShapes.Chip)
                 )
                 Text(
                     text = "${gestureHud.percent} %",

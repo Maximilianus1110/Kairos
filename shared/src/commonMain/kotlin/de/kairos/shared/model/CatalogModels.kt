@@ -20,6 +20,32 @@ enum class SourceSelectionMode {
     ALWAYS_ASK
 }
 
+/**
+ * Konfigurierbare Kategorien für die Startseite (Reihenfolge & Sichtbarkeit anpassbar).
+ */
+enum class HomeSectionId(val defaultVisible: Boolean) {
+    CONTINUE_WATCHING(true),
+    POPULAR_MOVIES(true),
+    NEW_MOVIES(true),
+    POPULAR_SERIES(true),
+    ANIME(true),
+    DOCS(true),
+    ACTION(true),
+    SCIFI(true),
+    TOP_RATED_MOVIES(false),
+    TOP_RATED_SERIES(false),
+    COMEDY(false),
+    THRILLER(false),
+    HORROR(false),
+    DRAMA(false),
+    FAMILY(false);
+
+    companion object {
+        val DefaultOrder: List<HomeSectionId> = entries.toList()
+        val DefaultHidden: Set<HomeSectionId> = entries.filterNot { it.defaultVisible }.toSet()
+    }
+}
+
 enum class DiscoverSort(val tmdbMovieValue: String, val tmdbTvValue: String) {
     POPULARITY("popularity.desc", "popularity.desc"),
     RATING("vote_average.desc", "vote_average.desc"),

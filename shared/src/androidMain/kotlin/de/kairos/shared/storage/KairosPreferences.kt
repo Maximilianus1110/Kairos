@@ -1,6 +1,7 @@
 package de.kairos.shared.storage
 
 import android.content.Context
+import de.kairos.shared.model.HomeSectionId
 import de.kairos.shared.model.SourceSelectionMode
 import de.kairos.tv.KairosDnsMode
 import de.kairos.tv.KairosNetworkConfig
@@ -13,8 +14,11 @@ import org.json.JSONArray
 data class KairosSettingsSnapshot(
     val autoPlayNext: Boolean = true,
     val nightMode: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
     val sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.AUTO_PLAY,
     val dnsMode: KairosDnsMode = KairosDnsMode.CLOUDFLARE,
+    val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DefaultOrder,
+    val hiddenHomeSections: Set<HomeSectionId> = HomeSectionId.DefaultHidden,
     val compactLibraryGrid: Boolean = false,
     val disabledProviderIds: Set<String> = emptySet(),
     val recentSearches: List<String> = emptyList(),
@@ -66,6 +70,12 @@ class KairosPreferences(
         refresh()
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, clamped).apply()
+        refresh()
+    }
+
     fun setSourceSelectionMode(mode: SourceSelectionMode) {
         prefs.edit().putString(KEY_SOURCE_MODE, mode.name).apply()
         refresh()
@@ -74,6 +84,33 @@ class KairosPreferences(
     fun setDnsMode(mode: KairosDnsMode) {
         prefs.edit().putString(KEY_DNS_MODE, mode.name).apply()
         KairosNetworkConfig.dnsMode = mode
+        refresh()
+    }
+
+    fun setHomeSectionVisible(section: HomeSectionId, visible: Boolean) {
+        val next = _state.value.hiddenHomeSections.toMutableSet()
+        if (visible) next.remove(section) else next.add(section)
+        prefs.edit().putStringSet(KEY_HIDDEN_HOME_SECTIONS, next.mapTo(HashSet()) { it.name }).apply()
+        refresh()
+    }
+
+    fun moveHomeSection(section: HomeSectionId, delta: Int) {
+        val list = _state.value.homeSectionOrder.toMutableList()
+        val index = list.indexOf(section)
+        val target = (index + delta).coerceIn(0, list.lastIndex)
+        if (index < 0 || index == target) return
+        list.removeAt(index)
+        list.add(target, section)
+        val array = JSONArray().apply { list.forEach { put(it.name) } }
+        prefs.edit().putString(KEY_HOME_SECTION_ORDER, array.toString()).apply()
+        refresh()
+    }
+
+    fun resetHomeSections() {
+        prefs.edit()
+            .remove(KEY_HOME_SECTION_ORDER)
+            .remove(KEY_HIDDEN_HOME_SECTIONS)
+            .apply()
         refresh()
     }
 
@@ -124,6 +161,28 @@ class KairosPreferences(
         val dns = prefs.getString(KEY_DNS_MODE, KairosDnsMode.CLOUDFLARE.name)
             ?.let { runCatching { KairosDnsMode.valueOf(it) }.getOrNull() }
             ?: KairosDnsMode.CLOUDFLARE
+
+        val savedOrder = runCatching {
+            val raw = prefs.getString(KEY_HOME_SECTION_ORDER, null) ?: return@runCatching null
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching { HomeSectionId.valueOf(arr.optString(i)) }.getOrNull()
+            }
+        }.getOrNull()
+        val fullOrder = if (savedOrder != null) {
+            (savedOrder + HomeSectionId.DefaultOrder).distinct()
+        } else {
+            HomeSectionId.DefaultOrder
+        }
+
+        val hiddenSections = if (prefs.contains(KEY_HIDDEN_HOME_SECTIONS)) {
+            prefs.getStringSet(KEY_HIDDEN_HOME_SECTIONS, emptySet()).orEmpty()
+                .mapNotNull { runCatching { HomeSectionId.valueOf(it) }.getOrNull() }
+                .toSet()
+        } else {
+            HomeSectionId.DefaultHidden
+        }
+
         val recent = runCatching {
             val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return@runCatching emptyList()
             val arr = JSONArray(raw)
@@ -133,8 +192,11 @@ class KairosPreferences(
         return KairosSettingsSnapshot(
             autoPlayNext = prefs.getBoolean(KEY_AUTOPLAY, true),
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
+            playbackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f),
             sourceSelectionMode = mode,
             dnsMode = dns,
+            homeSectionOrder = fullOrder,
+            hiddenHomeSections = hiddenSections,
             compactLibraryGrid = prefs.getBoolean(KEY_COMPACT_GRID, false),
             disabledProviderIds = prefs.getStringSet(KEY_DISABLED_PROVIDERS, emptySet()).orEmpty().toSet(),
             recentSearches = recent,
@@ -146,8 +208,11 @@ class KairosPreferences(
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_NIGHT_MODE = "night_mode"
+        const val KEY_PLAYBACK_SPEED = "playback_speed"
         const val KEY_SOURCE_MODE = "source_selection_mode"
         const val KEY_DNS_MODE = "dns_mode"
+        const val KEY_HOME_SECTION_ORDER = "home_section_order"
+        const val KEY_HIDDEN_HOME_SECTIONS = "hidden_home_sections"
         const val KEY_COMPACT_GRID = "compact_library_grid"
         const val KEY_DISABLED_PROVIDERS = "disabled_providers"
         const val KEY_RECENT_SEARCHES = "recent_searches"

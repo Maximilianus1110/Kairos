@@ -49,6 +49,18 @@
     <string name="home_section_docs">Dokumentationen</string>
     <string name="home_section_action">Action &amp; Abenteuer</string>
     <string name="home_section_scifi">Sci-Fi &amp; Fantasy</string>
+    <string name="home_section_comedy">Komödien</string>
+    <string name="home_section_thriller">Thriller &amp; Krimi</string>
+    <string name="home_section_horror">Horror</string>
+    <string name="home_section_drama">Drama</string>
+    <string name="home_section_family">Familie &amp; Animation</string>
+    <string name="home_section_top_movies">Bestbewertete Filme</string>
+    <string name="home_section_top_series">Bestbewertete Serien</string>
+    <string name="home_edit_categories">Kategorien bearbeiten</string>
+    <string name="home_edit_categories_hint">Wähle aus, welche Reihen auf deiner Startseite erscheinen und in welcher Reihenfolge.</string>
+    <string name="home_edit_reset">Zurücksetzen</string>
+    <string name="home_move_up">Nach oben</string>
+    <string name="home_move_down">Nach unten</string>
     <string name="home_hero_play">Abspielen</string>
     <string name="home_hero_resume">Fortsetzen</string>
     <string name="home_hero_watchlist">Merkliste</string>
@@ -159,6 +171,7 @@
     <string name="player_rewind_10">10 Sekunden zurück</string>
     <string name="player_forward_10">10 Sekunden vor</string>
     <string name="player_sources">Quellen</string>
+    <string name="player_speed">Tempo</string>
     <string name="player_audio">Tonspur</string>
     <string name="player_subtitles">Untertitel</string>
     <string name="player_episodes">Episoden</string>

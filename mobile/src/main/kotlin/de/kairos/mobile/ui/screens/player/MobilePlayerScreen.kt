@@ -43,6 +43,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
@@ -64,7 +65,21 @@ import de.kairos.tv.nextPlaybackSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private enum class PlayerGestureZone { NONE, BRIGHTNESS, VOLUME }
+
+private val PlaybackSpeedOptions: List<Pair<Float, String>> = listOf(
+    0.5f to "0,5×",
+    0.75f to "0,75×",
+    0.95f to "0,95× (Kino-Tempo)",
+    1.0f to "1,0× (Normal)",
+    1.25f to "1,25×",
+    1.5f to "1,5×",
+    1.75f to "1,75×",
+    2.0f to "2,0×"
+)
 
 /**
  * Vollbild-Media3-Videoplayer für Android Mobile mit Auto-Failover, Touch-Gesten
@@ -421,6 +436,11 @@ fun MobilePlayerScreen(
         onDispose { effect?.release() }
     }
 
+    // Wiedergabegeschwindigkeit auf ExoPlayer anwenden
+    LaunchedEffect(player, settings.playbackSpeed, activeRequest.sessionId) {
+        player.setPlaybackParameters(PlaybackParameters(settings.playbackSpeed))
+    }
+
     // Controls nach 4 Sekunden automatisch ausblenden
     LaunchedEffect(controlsVisible, interactionTick, isPlaying, ended, errorMessage, activeSheet) {
         if (controlsVisible && isPlaying && !ended && errorMessage == null && activeSheet == null) {
@@ -505,35 +525,80 @@ fun MobilePlayerScreen(
                     }
                 )
             }
-            .pointerInput(activity) {
-                var isRightSide = false
+            .pointerInput(activity, inPipMode, activeSheet) {
+                var activeZone = PlayerGestureZone.NONE
+                var accumulatedDragPx = 0f
+                var gestureEngaged = false
+
                 detectVerticalDragGestures(
                     onDragStart = { startOffset ->
-                        isRightSide = startOffset.x > size.width / 2f
-                        if (isRightSide) {
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            dragVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
-                        } else {
-                            val current = activity?.window?.attributes?.screenBrightness ?: 0.5f
-                            dragBrightness = if (current < 0f) 0.5f else current
+                        accumulatedDragPx = 0f
+                        gestureEngaged = false
+                        if (inPipMode || activeSheet != null || size.width <= 0 || size.height <= 0) {
+                            activeZone = PlayerGestureZone.NONE
+                            return@detectVerticalDragGestures
+                        }
+                        // Eingegrenzte Gestenzonen:
+                        // - Vertikal: obere 16 % (Statusbar/Header) und untere 18 % (Navbar/Seekbar) ausgespart
+                        // - Horizontal: äußere 4 % (Android Zurück-Geste) und mittlere 44 % neutral ausgespart
+                        val width = size.width.toFloat()
+                        val height = size.height.toFloat()
+                        val inVerticalBand = startOffset.y in (height * 0.16f)..(height * 0.82f)
+                        val outerEdge = (width * 0.04f).coerceAtLeast(24f)
+
+                        activeZone = when {
+                            !inVerticalBand -> PlayerGestureZone.NONE
+                            startOffset.x in outerEdge..(width * 0.28f) -> PlayerGestureZone.BRIGHTNESS
+                            startOffset.x in (width * 0.72f)..(width - outerEdge) -> PlayerGestureZone.VOLUME
+                            else -> PlayerGestureZone.NONE
+                        }
+
+                        when (activeZone) {
+                            PlayerGestureZone.VOLUME -> {
+                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                dragVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
+                            }
+                            PlayerGestureZone.BRIGHTNESS -> {
+                                val current = activity?.window?.attributes?.screenBrightness ?: 0.5f
+                                dragBrightness = if (current < 0f) 0.5f else current
+                            }
+                            PlayerGestureZone.NONE -> Unit
                         }
                     },
-                    onDragEnd = { gestureHud = null },
-                    onDragCancel = { gestureHud = null },
+                    onDragEnd = {
+                        activeZone = PlayerGestureZone.NONE
+                        gestureEngaged = false
+                        gestureHud = null
+                    },
+                    onDragCancel = {
+                        activeZone = PlayerGestureZone.NONE
+                        gestureEngaged = false
+                        gestureHud = null
+                    },
                     onVerticalDrag = { _, dragAmount ->
-                        val delta = -dragAmount / (size.height.coerceAtLeast(1) * 0.7f)
-                        if (isRightSide) {
-                            dragVolume = (dragVolume + delta).coerceIn(0f, 1f)
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            val targetVol = (dragVolume * maxVol).roundToInt().coerceIn(0, maxVol)
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                            gestureHud = GestureHudFeedback(isVolume = true, percent = (dragVolume * 100).roundToInt())
-                        } else if (activity != null) {
-                            dragBrightness = (dragBrightness + delta).coerceIn(0.05f, 1f)
-                            activity.window.attributes = activity.window.attributes.apply {
-                                screenBrightness = dragBrightness
+                        if (activeZone == PlayerGestureZone.NONE) return@detectVerticalDragGestures
+                        accumulatedDragPx += abs(dragAmount)
+                        if (!gestureEngaged) {
+                            if (accumulatedDragPx < 14f) return@detectVerticalDragGestures
+                            gestureEngaged = true
+                        }
+                        val delta = -dragAmount / (size.height.coerceAtLeast(1) * 0.62f)
+                        when (activeZone) {
+                            PlayerGestureZone.VOLUME -> {
+                                dragVolume = (dragVolume + delta).coerceIn(0f, 1f)
+                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val targetVol = (dragVolume * maxVol).roundToInt().coerceIn(0, maxVol)
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                gestureHud = GestureHudFeedback(isVolume = true, percent = (dragVolume * 100).roundToInt())
                             }
-                            gestureHud = GestureHudFeedback(isVolume = false, percent = (dragBrightness * 100).roundToInt())
+                            PlayerGestureZone.BRIGHTNESS -> if (activity != null) {
+                                dragBrightness = (dragBrightness + delta).coerceIn(0.05f, 1f)
+                                activity.window.attributes = activity.window.attributes.apply {
+                                    screenBrightness = dragBrightness
+                                }
+                                gestureHud = GestureHudFeedback(isVolume = false, percent = (dragBrightness * 100).roundToInt())
+                            }
+                            PlayerGestureZone.NONE -> Unit
                         }
                     }
                 )
@@ -572,6 +637,7 @@ fun MobilePlayerScreen(
             nextCountdownSec = nextCountdown,
             activeSegment = activeSegment,
             nightModeStatus = nightModeStatus,
+            playbackSpeed = settings.playbackSpeed,
             seekFeedbackText = seekFeedback,
             gestureHud = gestureHud,
             onBack = onClose,
@@ -601,7 +667,7 @@ fun MobilePlayerScreen(
             }
         )
 
-        // Auswahl-Bottom-Sheets (Quellen, Tonspur, Untertitel, Episoden)
+        // Auswahl-Bottom-Sheets (Quellen, Tempo, Tonspur, Untertitel, Episoden)
         activeSheet?.let { sheet ->
             val (sheetTitle, options) = when (sheet) {
                 MobilePlayerSheet.SOURCES -> stringResource(R.string.player_sources) to activeRequest.sources.map { source ->
@@ -613,6 +679,16 @@ fun MobilePlayerScreen(
                     ) {
                         failedIds = emptySet()
                         startSource(source, if (ended) 0L else positionMs, true)
+                    }
+                }
+                MobilePlayerSheet.SPEED -> stringResource(R.string.player_speed) to PlaybackSpeedOptions.map { (value, label) ->
+                    MobileTrackOption(
+                        id = "speed_$value",
+                        label = label,
+                        selected = abs(settings.playbackSpeed - value) < 0.01f
+                    ) {
+                        container.preferences.setPlaybackSpeed(value)
+                        player.setPlaybackParameters(PlaybackParameters(value))
                     }
                 }
                 MobilePlayerSheet.AUDIO -> stringResource(R.string.player_audio) to buildTrackOptions(player, tracks, C.TRACK_TYPE_AUDIO)
