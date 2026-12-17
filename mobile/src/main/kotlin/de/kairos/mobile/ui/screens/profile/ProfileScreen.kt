@@ -1,0 +1,577 @@
+package de.kairos.mobile.ui.screens.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.kairos.mobile.BuildConfig
+import de.kairos.mobile.R
+import de.kairos.mobile.ui.components.KairosPrimaryButton
+import de.kairos.mobile.ui.components.KairosSecondaryButton
+import de.kairos.mobile.ui.theme.KairosColors
+import de.kairos.mobile.ui.theme.KairosShapes
+import de.kairos.mobile.ui.theme.KairosSpacing
+import de.kairos.mobile.ui.theme.KairosTextStyles
+import de.kairos.shared.model.SourceSelectionMode
+
+/**
+ * Profil & Einstellungen gemäß DESIGN.md Abschnitt 7.6:
+ * Klare Einstellungsgruppen (keine Posteroptik für Formulare).
+ */
+@Composable
+fun ProfileScreen(
+    viewModel: ProfileViewModel,
+    listState: LazyListState,
+    onTmdbTokenUpdated: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showTmdbDialog by remember { mutableStateOf(false) }
+    var showTraktDialog by remember { mutableStateOf(false) }
+    var tmdbInput by remember { mutableStateOf("") }
+    var traktClientIdInput by remember { mutableStateOf("") }
+
+    val enabledCount = state.providers.count { it.id !in state.settings.disabledProviderIds }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxSize()
+            .background(KairosColors.Background)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = KairosSpacing.ScreenHorizontal,
+            end = KairosSpacing.ScreenHorizontal,
+            top = KairosSpacing.Md,
+            bottom = KairosSpacing.Xl
+        ),
+        verticalArrangement = Arrangement.spacedBy(KairosSpacing.Lg)
+    ) {
+        item(key = "header") {
+            Text(
+                text = stringResource(R.string.profile_title),
+                style = KairosTextStyles.ScreenTitle,
+                color = KairosColors.TextPrimary
+            )
+        }
+
+        // Profil-Karte
+        item(key = "profile_card") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(KairosShapes.Card)
+                    .background(KairosColors.Surface)
+                    .border(1.dp, KairosColors.Border, KairosShapes.Card)
+                    .padding(KairosSpacing.Md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Md)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(KairosColors.BrandGradient),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = null,
+                        tint = KairosColors.TextPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = stringResource(R.string.profile_local_name),
+                        style = KairosTextStyles.SectionTitle,
+                        color = KairosColors.TextPrimary
+                    )
+                    Text(
+                        text = stringResource(
+                            if (state.traktConnected) R.string.profile_trakt_connected
+                            else R.string.profile_trakt_disconnected
+                        ),
+                        style = KairosTextStyles.Metadata,
+                        color = if (state.traktConnected) KairosColors.Success else KairosColors.TextSecondary
+                    )
+                }
+            }
+        }
+
+        // Gruppe: Wiedergabe
+        item(key = "group_playback") {
+            SettingsGroup(title = stringResource(R.string.profile_group_playback)) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.profile_autoplay_title),
+                    subtitle = stringResource(R.string.profile_autoplay_desc),
+                    checked = state.settings.autoPlayNext,
+                    onCheckedChange = viewModel::setAutoPlayNext
+                )
+                GroupDivider()
+                SettingsToggleRow(
+                    title = stringResource(R.string.profile_nightmode_title),
+                    subtitle = stringResource(R.string.profile_nightmode_desc),
+                    checked = state.settings.nightMode,
+                    onCheckedChange = viewModel::setNightMode
+                )
+                GroupDivider()
+                val askAlways = state.settings.sourceSelectionMode == SourceSelectionMode.ALWAYS_ASK
+                SettingsToggleRow(
+                    title = stringResource(R.string.profile_source_mode_title),
+                    subtitle = stringResource(
+                        if (askAlways) R.string.profile_source_mode_ask
+                        else R.string.profile_source_mode_auto
+                    ),
+                    checked = askAlways,
+                    onCheckedChange = { ask ->
+                        viewModel.setSourceSelectionMode(
+                            if (ask) SourceSelectionMode.ALWAYS_ASK else SourceSelectionMode.AUTO_PLAY
+                        )
+                    }
+                )
+            }
+        }
+
+        // Gruppe: Synchronisation & Katalog
+        item(key = "group_sync") {
+            SettingsGroup(title = stringResource(R.string.profile_group_sync)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(KairosSpacing.Md),
+                    verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.profile_trakt_title),
+                                style = KairosTextStyles.CardTitle,
+                                color = KairosColors.TextPrimary
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (state.traktConnected) R.string.profile_trakt_connected
+                                    else R.string.profile_trakt_disconnected
+                                ),
+                                style = KairosTextStyles.Metadata,
+                                color = KairosColors.TextSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Sync,
+                            contentDescription = null,
+                            tint = if (state.traktConnected) KairosColors.Success else KairosColors.TextMuted
+                        )
+                    }
+
+                    state.traktDeviceCode?.let { code ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(KairosShapes.Button)
+                                .background(KairosColors.SurfaceElevated)
+                                .border(1.dp, KairosColors.Primary, KairosShapes.Button)
+                                .padding(KairosSpacing.Sm),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.profile_trakt_code_instruction, code.verificationUrl),
+                                style = KairosTextStyles.Metadata,
+                                color = KairosColors.TextSecondary
+                            )
+                            Text(
+                                text = code.userCode,
+                                style = KairosTextStyles.ScreenTitle,
+                                color = KairosColors.PrimaryLight
+                            )
+                            TextButton(onClick = viewModel::cancelTraktConnect) {
+                                Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)) {
+                        if (state.traktConnected) {
+                            KairosSecondaryButton(
+                                text = stringResource(R.string.profile_trakt_sync_now),
+                                onClick = viewModel::syncTraktNow,
+                                enabled = !state.traktBusy,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KairosSecondaryButton(
+                                text = stringResource(R.string.profile_trakt_disconnect),
+                                onClick = viewModel::disconnectTrakt,
+                                enabled = !state.traktBusy,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            KairosSecondaryButton(
+                                text = stringResource(R.string.profile_trakt_connect),
+                                onClick = { showTraktDialog = true },
+                                enabled = !state.traktBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    state.traktMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = KairosTextStyles.Metadata,
+                            color = KairosColors.PrimaryLight
+                        )
+                    }
+                }
+
+                GroupDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            tmdbInput = ""
+                            showTmdbDialog = true
+                        }
+                        .padding(KairosSpacing.Md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = null,
+                            tint = KairosColors.Primary
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.profile_tmdb_title),
+                                style = KairosTextStyles.CardTitle,
+                                color = KairosColors.TextPrimary
+                            )
+                            val statusText = when {
+                                state.settings.hasCustomTmdbToken -> stringResource(R.string.profile_tmdb_configured)
+                                state.settings.hasEffectiveTmdbToken -> stringResource(R.string.profile_tmdb_dev_default)
+                                else -> stringResource(R.string.profile_tmdb_missing)
+                            }
+                            Text(
+                                text = statusText,
+                                style = KairosTextStyles.Metadata,
+                                color = KairosColors.TextSecondary
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.profile_tmdb_change),
+                        style = KairosTextStyles.Button,
+                        color = KairosColors.Primary
+                    )
+                }
+
+                state.tmdbMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = KairosTextStyles.Metadata,
+                        color = KairosColors.PrimaryLight,
+                        modifier = Modifier.padding(start = KairosSpacing.Md, end = KairosSpacing.Md, bottom = KairosSpacing.Sm)
+                    )
+                }
+            }
+        }
+
+        // Gruppe: xStream-Anbieter
+        item(key = "group_providers") {
+            SettingsGroup(
+                title = stringResource(R.string.profile_group_providers),
+                subtitle = stringResource(R.string.profile_providers_subtitle, enabledCount, state.providers.size)
+            ) {
+                state.providers.forEachIndexed { index, provider ->
+                    val isEnabled = provider.id !in state.settings.disabledProviderIds
+                    SettingsToggleRow(
+                        title = provider.name,
+                        subtitle = stringResource(
+                            if (provider.hasSeries) R.string.profile_provider_series_badge
+                            else R.string.profile_provider_movies_badge
+                        ),
+                        checked = isEnabled,
+                        onCheckedChange = { checked -> viewModel.toggleProvider(provider.id, checked) }
+                    )
+                    if (index < state.providers.lastIndex) {
+                        GroupDivider()
+                    }
+                }
+            }
+        }
+
+        // Gruppe: App-Informationen
+        item(key = "group_about") {
+            SettingsGroup(title = stringResource(R.string.profile_group_about)) {
+                InfoRow(
+                    label = stringResource(R.string.profile_version_label),
+                    value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                )
+                GroupDivider()
+                InfoRow(
+                    label = stringResource(R.string.profile_license_label),
+                    value = stringResource(R.string.profile_license_value)
+                )
+            }
+        }
+    }
+
+    // TMDB-Token-Dialog
+    if (showTmdbDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!state.tmdbValidating) showTmdbDialog = false },
+            containerColor = KairosColors.SurfaceElevated,
+            title = {
+                Text(
+                    text = stringResource(R.string.profile_tmdb_title),
+                    style = KairosTextStyles.SectionTitle,
+                    color = KairosColors.TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)) {
+                    Text(
+                        text = stringResource(R.string.setup_hint),
+                        style = KairosTextStyles.Metadata,
+                        color = KairosColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = tmdbInput,
+                        onValueChange = { tmdbInput = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        placeholder = { Text(stringResource(R.string.setup_token_placeholder), color = KairosColors.TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = KairosColors.Primary,
+                            unfocusedBorderColor = KairosColors.Border,
+                            focusedTextColor = KairosColors.TextPrimary,
+                            unfocusedTextColor = KairosColors.TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                KairosPrimaryButton(
+                    text = stringResource(R.string.action_save),
+                    loading = state.tmdbValidating,
+                    enabled = tmdbInput.isNotBlank(),
+                    onClick = {
+                        viewModel.saveTmdbToken(tmdbInput) {
+                            showTmdbDialog = false
+                            onTmdbTokenUpdated()
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showTmdbDialog = false },
+                    enabled = !state.tmdbValidating
+                ) {
+                    Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Trakt-Client-ID-Dialog
+    if (showTraktDialog) {
+        AlertDialog(
+            onDismissRequest = { showTraktDialog = false },
+            containerColor = KairosColors.SurfaceElevated,
+            title = {
+                Text(
+                    text = stringResource(R.string.profile_trakt_connect),
+                    style = KairosTextStyles.SectionTitle,
+                    color = KairosColors.TextPrimary
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = traktClientIdInput,
+                    onValueChange = { traktClientIdInput = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.profile_trakt_client_id_hint), color = KairosColors.TextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KairosColors.Primary,
+                        unfocusedBorderColor = KairosColors.Border,
+                        focusedTextColor = KairosColors.TextPrimary,
+                        unfocusedTextColor = KairosColors.TextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                KairosPrimaryButton(
+                    text = stringResource(R.string.profile_trakt_connect),
+                    enabled = traktClientIdInput.isNotBlank(),
+                    onClick = {
+                        showTraktDialog = false
+                        viewModel.startTraktConnect(traktClientIdInput.trim())
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showTraktDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroup(
+    title: String,
+    subtitle: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = KairosTextStyles.Metadata.copy(fontWeight = FontWeight.SemiBold),
+                color = KairosColors.TextMuted,
+                modifier = Modifier.semantics { heading() }
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = KairosTextStyles.Metadata,
+                    color = KairosColors.Primary
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(KairosShapes.Card)
+                .background(KairosColors.Surface)
+                .border(1.dp, KairosColors.Border.copy(alpha = 0.7f), KairosShapes.Card),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = KairosSpacing.Md, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = KairosTextStyles.CardTitle,
+                color = KairosColors.TextPrimary
+            )
+            Text(
+                text = subtitle,
+                style = KairosTextStyles.Metadata,
+                color = KairosColors.TextSecondary
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = KairosColors.TextPrimary,
+                checkedTrackColor = KairosColors.Primary,
+                uncheckedThumbColor = KairosColors.TextSecondary,
+                uncheckedTrackColor = KairosColors.SurfaceElevated,
+                uncheckedBorderColor = KairosColors.Border
+            )
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KairosSpacing.Md, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, style = KairosTextStyles.CardTitle, color = KairosColors.TextPrimary)
+        Text(text = value, style = KairosTextStyles.Metadata, color = KairosColors.TextSecondary)
+    }
+}
+
+@Composable
+private fun GroupDivider() {
+    HorizontalDivider(
+        thickness = 1.dp,
+        color = KairosColors.Border.copy(alpha = 0.55f),
+        modifier = Modifier.padding(horizontal = KairosSpacing.Md)
+    )
+}

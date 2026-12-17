@@ -1,0 +1,142 @@
+package de.kairos.shared.storage
+
+import android.content.Context
+import de.kairos.shared.model.SourceSelectionMode
+import de.kairos.tv.UpdateToken
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+
+data class KairosSettingsSnapshot(
+    val autoPlayNext: Boolean = true,
+    val nightMode: Boolean = false,
+    val sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.AUTO_PLAY,
+    val compactLibraryGrid: Boolean = false,
+    val disabledProviderIds: Set<String> = emptySet(),
+    val recentSearches: List<String> = emptyList(),
+    val hasCustomTmdbToken: Boolean = false,
+    val hasEffectiveTmdbToken: Boolean = false
+)
+
+/**
+ * Zentrale Einstellungs- und verschlüsselte TMDB-Token-Verwaltung für Kairos Android.
+ */
+class KairosPreferences(
+    context: Context,
+    private val devDefaultTmdbToken: String = ""
+) {
+    private val prefs = context.applicationContext.getSharedPreferences("kairos-mobile-prefs", Context.MODE_PRIVATE)
+    private val encryptedTmdb = UpdateToken(context.applicationContext, "tmdb-token")
+
+    private val _state = MutableStateFlow(loadSnapshot())
+    val state: StateFlow<KairosSettingsSnapshot> = _state.asStateFlow()
+
+    fun effectiveTmdbToken(): String? {
+        val stored = runCatching { encryptedTmdb.read() }.getOrNull()?.trim()
+        if (!stored.isNullOrBlank()) return stored
+        return devDefaultTmdbToken.trim().takeIf { it.isNotBlank() }
+    }
+
+    fun saveTmdbToken(token: String) {
+        val cleaned = token.trim()
+        if (cleaned.isBlank()) {
+            encryptedTmdb.clear()
+        } else {
+            encryptedTmdb.save(cleaned)
+        }
+        refresh()
+    }
+
+    fun clearTmdbToken() {
+        encryptedTmdb.clear()
+        refresh()
+    }
+
+    fun setAutoPlayNext(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTOPLAY, enabled).apply()
+        refresh()
+    }
+
+    fun setNightMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NIGHT_MODE, enabled).apply()
+        refresh()
+    }
+
+    fun setSourceSelectionMode(mode: SourceSelectionMode) {
+        prefs.edit().putString(KEY_SOURCE_MODE, mode.name).apply()
+        refresh()
+    }
+
+    fun setCompactLibraryGrid(compact: Boolean) {
+        prefs.edit().putBoolean(KEY_COMPACT_GRID, compact).apply()
+        refresh()
+    }
+
+    fun toggleProvider(providerId: String, enabled: Boolean) {
+        val next = _state.value.disabledProviderIds.toMutableSet()
+        if (enabled) next.remove(providerId) else next.add(providerId)
+        prefs.edit().putStringSet(KEY_DISABLED_PROVIDERS, next).apply()
+        refresh()
+    }
+
+    fun enabledProviderIds(allIds: Collection<String>): Set<String> {
+        val disabled = _state.value.disabledProviderIds
+        return allIds.filterTo(LinkedHashSet()) { it !in disabled }
+    }
+
+    fun addRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return
+        val updated = (listOf(trimmed) + _state.value.recentSearches.filterNot {
+            it.equals(trimmed, ignoreCase = true)
+        }).take(MAX_RECENT_SEARCHES)
+        val array = JSONArray().apply { updated.forEach(::put) }
+        prefs.edit().putString(KEY_RECENT_SEARCHES, array.toString()).apply()
+        refresh()
+    }
+
+    fun clearRecentSearches() {
+        prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
+        refresh()
+    }
+
+    private fun refresh() {
+        _state.value = loadSnapshot()
+    }
+
+    private fun loadSnapshot(): KairosSettingsSnapshot {
+        val storedToken = runCatching { encryptedTmdb.read() }.getOrNull()?.trim()
+        val hasCustom = !storedToken.isNullOrBlank()
+        val hasEffective = hasCustom || devDefaultTmdbToken.isNotBlank()
+        val mode = prefs.getString(KEY_SOURCE_MODE, SourceSelectionMode.AUTO_PLAY.name)
+            ?.let { runCatching { SourceSelectionMode.valueOf(it) }.getOrNull() }
+            ?: SourceSelectionMode.AUTO_PLAY
+        val recent = runCatching {
+            val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return@runCatching emptyList()
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        }.getOrDefault(emptyList())
+
+        return KairosSettingsSnapshot(
+            autoPlayNext = prefs.getBoolean(KEY_AUTOPLAY, true),
+            nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
+            sourceSelectionMode = mode,
+            compactLibraryGrid = prefs.getBoolean(KEY_COMPACT_GRID, false),
+            disabledProviderIds = prefs.getStringSet(KEY_DISABLED_PROVIDERS, emptySet()).orEmpty().toSet(),
+            recentSearches = recent,
+            hasCustomTmdbToken = hasCustom,
+            hasEffectiveTmdbToken = hasEffective
+        )
+    }
+
+    private companion object {
+        const val KEY_AUTOPLAY = "autoplay_next"
+        const val KEY_NIGHT_MODE = "night_mode"
+        const val KEY_SOURCE_MODE = "source_selection_mode"
+        const val KEY_COMPACT_GRID = "compact_library_grid"
+        const val KEY_DISABLED_PROVIDERS = "disabled_providers"
+        const val KEY_RECENT_SEARCHES = "recent_searches"
+        const val MAX_RECENT_SEARCHES = 10
+    }
+}

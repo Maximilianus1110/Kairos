@@ -1,0 +1,293 @@
+package de.kairos.mobile.ui.screens.details
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import de.kairos.mobile.R
+import de.kairos.mobile.ui.components.KairosBottomSheet
+import de.kairos.mobile.ui.theme.KairosColors
+import de.kairos.mobile.ui.theme.KairosShapes
+import de.kairos.mobile.ui.theme.KairosSpacing
+import de.kairos.mobile.ui.theme.KairosTextStyles
+import de.kairos.shared.model.ResolvedMediaSource
+import de.kairos.shared.model.SourceResolutionUpdate
+
+/**
+ * Quellenwahl-Bottom-Sheet gemäß DESIGN.md Abschnitt 7.7:
+ * Titel & Poster als kompakter Kontext, Liste tatsächlich aufgelöster xStream-Quellen
+ * mit Anbietername, Hoster, Sprache, Format und Empfohlen-Hervorhebung (keine erfundenen Qualitätsangaben).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SourcePickerSheet(
+    title: String,
+    posterUrl: String?,
+    update: SourceResolutionUpdate,
+    onSelectSource: (ResolvedMediaSource) -> Unit,
+    onDismiss: () -> Unit
+) {
+    KairosBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KairosSpacing.Md)
+                .padding(bottom = KairosSpacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+        ) {
+            // Kompakter Kontext: Poster + Titel
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+            ) {
+                if (!posterUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(posterUrl)
+                            .crossfade(200)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(44.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(KairosShapes.Poster)
+                            .background(KairosColors.Surface)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.sources_sheet_title),
+                        style = KairosTextStyles.Metadata,
+                        color = KairosColors.Primary
+                    )
+                    Text(
+                        text = title,
+                        style = KairosTextStyles.SectionTitle,
+                        color = KairosColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Live-Fortschritt beim parallelen Prüfen der xStream-Anbieter
+            if (update.isLoading) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = KairosColors.Primary
+                        )
+                        Text(
+                            text = "${stringResource(R.string.sources_searching)} (${update.checkedProviders}/${update.totalProviders})",
+                            style = KairosTextStyles.Metadata,
+                            color = KairosColors.TextSecondary
+                        )
+                    }
+                    val progress = if (update.totalProviders > 0) {
+                        update.checkedProviders.toFloat() / update.totalProviders.toFloat()
+                    } else {
+                        0f
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(KairosShapes.Chip),
+                        color = KairosColors.Primary,
+                        trackColor = KairosColors.Surface
+                    )
+                }
+            } else if (update.sources.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.sources_count_format, update.sources.size),
+                    style = KairosTextStyles.Metadata,
+                    color = KairosColors.TextMuted
+                )
+            }
+
+            if (!update.isLoading && update.sources.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(KairosShapes.Card)
+                        .background(KairosColors.Surface)
+                        .padding(KairosSpacing.Md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = KairosColors.TextMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.sources_empty),
+                        style = KairosTextStyles.Body,
+                        color = KairosColors.TextSecondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    contentPadding = PaddingValues(vertical = KairosSpacing.Xxs),
+                    verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+                ) {
+                    items(update.sources, key = { it.id }) { source ->
+                        SourceRowItem(
+                            source = source,
+                            onClick = { onSelectSource(source) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceRowItem(
+    source: ResolvedMediaSource,
+    onClick: () -> Unit
+) {
+    val borderColor = if (source.isPreferred) KairosColors.Primary else KairosColors.Border
+    val bgColor = if (source.isPreferred) {
+        KairosColors.Primary.copy(alpha = 0.12f)
+    } else {
+        KairosColors.Surface
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(KairosShapes.Card)
+            .background(bgColor)
+            .border(1.dp, borderColor, KairosShapes.Card)
+            .clickable(onClick = onClick)
+            .padding(horizontal = KairosSpacing.Md, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+            ) {
+                Text(
+                    text = source.providerName,
+                    style = KairosTextStyles.CardTitle,
+                    color = KairosColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (source.isPreferred) {
+                    SourceBadge(
+                        text = stringResource(R.string.sources_preferred_badge),
+                        highlight = true
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = source.hosterLabel,
+                    style = KairosTextStyles.Metadata,
+                    color = KairosColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                source.languageLabel?.let { lang ->
+                    SourceBadge(text = lang, highlight = false)
+                }
+                source.formatLabel?.let { fmt ->
+                    SourceBadge(text = fmt, highlight = false)
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(KairosShapes.Chip)
+                .background(if (source.isPreferred) KairosColors.PlayButton else KairosColors.SurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = stringResource(R.string.details_play),
+                tint = if (source.isPreferred) KairosColors.OnPlayButton else KairosColors.TextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceBadge(text: String, highlight: Boolean) {
+    Box(
+        modifier = Modifier
+            .clip(KairosShapes.Chip)
+            .background(
+                if (highlight) KairosColors.Primary.copy(alpha = 0.24f)
+                else KairosColors.SurfaceElevated
+            )
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            style = KairosTextStyles.Navigation.copy(fontWeight = FontWeight.SemiBold),
+            color = if (highlight) KairosColors.PrimaryLight else KairosColors.TextSecondary
+        )
+    }
+}

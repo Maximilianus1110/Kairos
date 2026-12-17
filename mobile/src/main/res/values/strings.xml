@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Allgemein & Marke -->
+    <string name="app_name">Kairos</string>
+    <string name="app_tagline">Deine Streaming-Welt. Ohne Grenzen.</string>
+    <string name="action_retry">Erneut versuchen</string>
+    <string name="action_back">Zurück</string>
+    <string name="action_close">Schließen</string>
+    <string name="action_save">Speichern</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_more">Mehr</string>
+    <string name="action_show_more">Mehr anzeigen</string>
+    <string name="action_show_less">Weniger anzeigen</string>
+    <string name="action_search">Suchen</string>
+    <string name="action_clear">Löschen</string>
+    <string name="state_offline">Offline – Keine Internetverbindung</string>
+    <string name="state_error_generic">Inhalte konnten nicht geladen werden.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Start</string>
+    <string name="nav_discover">Entdecken</string>
+    <string name="nav_library">Bibliothek</string>
+    <string name="nav_profile">Profil</string>
+
+    <!-- Start-Einrichtung (TMDB-Token) -->
+    <string name="setup_title">Willkommen bei Kairos</string>
+    <string name="setup_subtitle">Hinterlege einmalig deinen TMDB API Read Access Token, um den vollständigen Film-, Serien-, Anime- und Doku-Katalog freizuschalten.</string>
+    <string name="setup_token_label">TMDB API Read Access Token (v4)</string>
+    <string name="setup_token_placeholder">eyJhbGciOiJIUzI1NiJ9…</string>
+    <string name="setup_hint">Kostenlos erhältlich unter themoviedb.org → Einstellungen → API (API-Lesezugriffstoken). Der Token wird verschlüsselt auf deinem Gerät gespeichert.</string>
+    <string name="setup_action_verify">Verbinden und starten</string>
+    <string name="setup_verifying">Token wird geprüft…</string>
+    <string name="setup_error_empty">Bitte einen gültigen TMDB-Token eingeben.</string>
+    <string name="setup_error_invalid">TMDB hat den Token abgelehnt. Bitte API Read Access Token (v4) prüfen.</string>
+
+    <!-- Startseite -->
+    <string name="home_chip_for_you">Für dich</string>
+    <string name="home_chip_movies">Filme</string>
+    <string name="home_chip_series">Serien</string>
+    <string name="home_chip_anime">Anime</string>
+    <string name="home_chip_docs">Dokus</string>
+    <string name="home_section_continue">Weiterschauen</string>
+    <string name="home_section_next_episodes">Nächste Episoden</string>
+    <string name="home_section_popular">Beliebt auf Kairos</string>
+    <string name="home_section_new">Neu hinzugefügt</string>
+    <string name="home_section_top_rated">Bestbewertet</string>
+    <string name="home_section_series_popular">Beliebte Serien</string>
+    <string name="home_section_anime">Beliebte Anime</string>
+    <string name="home_section_docs">Dokumentationen</string>
+    <string name="home_section_action">Action &amp; Abenteuer</string>
+    <string name="home_section_scifi">Sci-Fi &amp; Fantasy</string>
+    <string name="home_hero_play">Abspielen</string>
+    <string name="home_hero_resume">Fortsetzen</string>
+    <string name="home_hero_watchlist">Merkliste</string>
+    <string name="home_hero_watchlist_saved">Gemerkt</string>
+    <string name="home_hero_info">Details</string>
+
+    <!-- Details -->
+    <string name="details_play">Abspielen</string>
+    <string name="details_resume">Fortsetzen</string>
+    <string name="details_from_start">Von vorne</string>
+    <string name="details_sources">Quellen</string>
+    <string name="details_watchlist_add">Merkliste</string>
+    <string name="details_watchlist_remove">Auf Merkliste</string>
+    <string name="details_trailer">Trailer</string>
+    <string name="details_synopsis">Handlung</string>
+    <string name="details_cast">Besetzung</string>
+    <string name="details_director">Regie</string>
+    <string name="details_similar">Ähnliche Titel</string>
+    <string name="details_episodes">Episoden</string>
+    <string name="details_season_format">Staffel %1$d</string>
+    <string name="details_episode_label">S%1$02dE%2$02d</string>
+    <string name="details_episode_seen">Gesehen</string>
+    <string name="details_resolving_stream">Suche Streams bei xStream-Anbietern…</string>
+    <string name="details_no_streams">Keine abspielbare Quelle bei den aktiven Anbietern gefunden.</string>
+    <string name="details_minutes_format">%1$d Min.</string>
+    <string name="details_hours_minutes_format">%1$d Std. %2$d Min.</string>
+    <string name="details_remaining_format">Noch %1$d Min.</string>
+
+    <!-- Quellenwahl -->
+    <string name="sources_sheet_title">Quellen wählen</string>
+    <string name="sources_searching">Durchsuche aktive xStream-Anbieter…</string>
+    <string name="sources_empty">Keine aufgelösten Quellen gefunden. Prüfe ggf. deine aktiven Anbieter in den Einstellungen.</string>
+    <string name="sources_preferred_badge">Empfohlen</string>
+    <string name="sources_count_format">%1$d Quellen gefunden</string>
+
+    <!-- Entdecken & Suche -->
+    <string name="discover_title">Entdecken</string>
+    <string name="discover_search_hint">Filme, Serien oder Anime suchen…</string>
+    <string name="discover_recent_searches">Letzte Suchanfragen</string>
+    <string name="discover_clear_recent">Verlauf löschen</string>
+    <string name="discover_filter_all">Alle</string>
+    <string name="discover_filter_movies">Filme</string>
+    <string name="discover_filter_series">Serien</string>
+    <string name="discover_filter_genre_all">Alle Genres</string>
+    <string name="discover_filter_year_all">Alle Jahre</string>
+    <string name="discover_sort_popular">Beliebt</string>
+    <string name="discover_sort_rating">Bewertung</string>
+    <string name="discover_sort_newest">Neueste</string>
+    <string name="discover_no_results">Keine Treffer gefunden</string>
+    <string name="discover_no_results_hint">Probiere einen anderen Suchbegriff oder passe die Filter an.</string>
+
+    <!-- Bibliothek -->
+    <string name="library_title">Bibliothek</string>
+    <string name="library_tab_watchlist">Meine Liste</string>
+    <string name="library_tab_history">Verlauf</string>
+    <string name="library_grid_toggle">Ansicht umschalten</string>
+    <string name="library_watchlist_empty_title">Deine Liste ist noch leer</string>
+    <string name="library_watchlist_empty_hint">Speichere Filme und Serien über das Plus-Symbol auf deiner Merkliste.</string>
+    <string name="library_watchlist_empty_action">Inhalte entdecken</string>
+    <string name="library_history_empty_title">Noch kein Verlauf vorhanden</string>
+    <string name="library_history_empty_hint">Gestartete Filme und Episoden erscheinen automatisch hier zum Weiterschauen.</string>
+    <string name="library_history_remove">Aus Verlauf entfernen</string>
+    <string name="library_history_resume">Fortsetzen</string>
+
+    <!-- Profil & Einstellungen -->
+    <string name="profile_title">Profil</string>
+    <string name="profile_local_name">Lokales Profil</string>
+    <string name="profile_trakt_connected">Mit Trakt verbunden</string>
+    <string name="profile_trakt_disconnected">Nur lokal gespeichert</string>
+    <string name="profile_group_playback">Wiedergabe</string>
+    <string name="profile_autoplay_title">Nächste Episode automatisch starten</string>
+    <string name="profile_autoplay_desc">Startet die nächste Folge nach 15 Sekunden automatisch.</string>
+    <string name="profile_nightmode_title">Nachtmodus (Dynamikkompression)</string>
+    <string name="profile_nightmode_desc">Gleicht laute Effekte und leise Dialoge an.</string>
+    <string name="profile_source_mode_title">Quellenauswahl vor dem Start</string>
+    <string name="profile_source_mode_auto">Direkt starten (empfohlen)</string>
+    <string name="profile_source_mode_ask">Immer zuerst Quelle wählen</string>
+    <string name="profile_group_sync">Synchronisation &amp; Katalog</string>
+    <string name="profile_trakt_title">Trakt-Synchronisation</string>
+    <string name="profile_trakt_connect">Trakt verbinden</string>
+    <string name="profile_trakt_sync_now">Jetzt synchronisieren</string>
+    <string name="profile_trakt_disconnect">Trennen</string>
+    <string name="profile_trakt_client_id_hint">Öffentliche Trakt Client-ID</string>
+    <string name="profile_trakt_code_instruction">Öffne %1$s und gib diesen Code ein:</string>
+    <string name="profile_tmdb_title">TMDB API Read Access Token</string>
+    <string name="profile_tmdb_configured">Hinterlegt (verschlüsselt)</string>
+    <string name="profile_tmdb_dev_default">Entwicklungs-Standard aktiv</string>
+    <string name="profile_tmdb_missing">Nicht eingerichtet</string>
+    <string name="profile_tmdb_change">Ändern</string>
+    <string name="profile_group_providers">xStream-Anbieter</string>
+    <string name="profile_providers_subtitle">%1$d von %2$d Anbietern aktiv</string>
+    <string name="profile_provider_series_badge">Filme &amp; Serien</string>
+    <string name="profile_provider_movies_badge">Filme</string>
+    <string name="profile_group_about">App-Informationen</string>
+    <string name="profile_version_label">Version</string>
+    <string name="profile_license_label">Lizenz</string>
+    <string name="profile_license_value">GPLv3 · Open Source</string>
+
+    <!-- Videoplayer -->
+    <string name="player_play">Abspielen</string>
+    <string name="player_pause">Pausieren</string>
+    <string name="player_rewind_10">10 Sekunden zurück</string>
+    <string name="player_forward_10">10 Sekunden vor</string>
+    <string name="player_sources">Quellen</string>
+    <string name="player_audio">Tonspur</string>
+    <string name="player_subtitles">Untertitel</string>
+    <string name="player_episodes">Episoden</string>
+    <string name="player_nightmode">Nachtmodus</string>
+    <string name="player_rotate">Ausrichtung wechseln</string>
+    <string name="player_pip">Bild-in-Bild</string>
+    <string name="player_next_episode">Nächste Episode</string>
+    <string name="player_next_countdown">Nächste Episode in %1$d Sek.</string>
+    <string name="player_buffering">Wird gepuffert…</string>
+    <string name="player_error_no_source">Keine abspielbare Quelle gefunden.</string>
+    <string name="player_brightness">Helligkeit</string>
+    <string name="player_volume">Lautstärke</string>
+</resources>

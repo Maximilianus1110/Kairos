@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Hauptform: abgerundetes Play-Dreieck mit Markenverlauf Cyan -> Blau -> Königsblau -->
+    <path android:pathData="M14.5,8.6 C12.1,7.2 9.2,8.9 9.2,11.7 L9.2,36.3 C9.2,39.1 12.1,40.8 14.5,39.4 L36.6,27.1 C39.1,25.7 39.1,22.3 36.6,20.9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="37"
+                android:endY="38"
+                android:startX="10"
+                android:startY="9"
+                android:type="linear">
+                <item android:color="#72D9FF" android:offset="0.0" />
+                <item android:color="#329BFF" android:offset="0.5" />
+                <item android:color="#2454DB" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Obere Facette für dezente Tiefenwirkung -->
+    <path
+        android:fillAlpha="0.34"
+        android:fillColor="#B8EEFF"
+        android:pathData="M14.5,8.6 C12.1,7.2 9.2,8.9 9.2,11.7 L9.2,24.0 L24.6,24.0 L36.6,20.9 Z" />
+
+    <!-- Untere dunklere Facette -->
+    <path
+        android:fillAlpha="0.32"
+        android:fillColor="#0E2578"
+        android:pathData="M24.6,24.0 L9.2,36.3 C9.2,39.1 12.1,40.8 14.5,39.4 L36.6,27.1 C38.0,26.3 38.6,25.1 38.5,24.0 Z" />
+</vector>

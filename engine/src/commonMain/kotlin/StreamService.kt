@@ -67,10 +67,24 @@ interface StreamProvider {
         resolve(id)?.let { listOf(ResolvedStream(it, name)) }.orEmpty()
 }
 
+data class ProviderDescriptor(
+    val id: String,
+    val name: String,
+    val hasSeries: Boolean
+)
+
 class StreamService(private val providers: List<StreamProvider>) {
     init {
         require(providers.map { it.id }.distinct().size == providers.size)
     }
+
+    /** Liefert alle eingebundenen Anbieter samt Serien-Unterstützung. */
+    fun providerDescriptors(): List<ProviderDescriptor> =
+        providers.map { ProviderDescriptor(it.id, it.name, it.hasSeries) }
+
+    /** Erzeugt eine gefilterte Service-Instanz für die aktivierten Anbieter-IDs. */
+    fun filtered(enabledIds: Set<String>): StreamService =
+        StreamService(providers.filter { it.id in enabledIds })
 
     suspend fun catalog(category: Category?, query: String): CatalogResult = supervisorScope {
         if (category != null) {

@@ -9,7 +9,10 @@ import kotlinx.coroutines.runInterruptible
 import java.net.HttpURLConnection
 import java.net.URL
 
-fun localStreamService(): StreamService = StreamService(listOf(NetzkinoProvider(), InternetArchiveProvider()) + xStreamSites())
+fun localProviders(): List<StreamProvider> =
+    listOf(NetzkinoProvider(), InternetArchiveProvider()) + xStreamSites()
+
+fun localStreamService(): StreamService = StreamService(localProviders())
 
 internal suspend fun getJson(url: String): JsonObject = fetchJson(url)
 
