@@ -31,7 +31,7 @@ private fun tile(title: String, modifier: Modifier = Modifier, click: () -> Unit
 }
 
 @Composable
-fun Catalog(service: StreamService, error: String?, update: suspend () -> String, play: (Movie) -> Unit) {
+fun Catalog(service: StreamService, error: String?, update: suspend () -> String, editToken: () -> Unit, play: (Movie) -> Unit) {
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<Category?>(Category.ACTION) }
     var notice by remember { mutableStateOf("") }
@@ -62,10 +62,13 @@ fun Catalog(service: StreamService, error: String?, update: suspend () -> String
         verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             label("K A I R O S", 30, gold)
-            tile(if (checking) "Prüfe …" else "Update prüfen") {
-                if (!checking) scope.launch {
-                    checking = true
-                    try { notice = update() } finally { checking = false }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                tile("GitHub-Token", click = editToken)
+                tile(if (checking) "Prüfe …" else "Update prüfen") {
+                    if (!checking) scope.launch {
+                        checking = true
+                        try { notice = update() } finally { checking = false }
+                    }
                 }
             }
         }

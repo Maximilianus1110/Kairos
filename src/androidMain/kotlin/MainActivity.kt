@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var playing by remember { mutableStateOf<Movie?>(null) }
             var error by remember { mutableStateOf<String?>(null) }
-            Catalog(remember { StreamService(::loadMovies) }, error, { checkUpdate() }) { error = null; playing = it }
+            Catalog(remember { StreamService(::loadMovies) }, error, { checkUpdate() }, { editUpdateToken() }) { error = null; playing = it }
             playing?.let { movie ->
                 BackHandler { playing = null }
                 AndroidView(factory = { context ->

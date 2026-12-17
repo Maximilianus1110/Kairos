@@ -21,11 +21,13 @@ TV-Test ab Android 7. Eine Kategorie wählen, einen Film starten und mit Zurück
 - androidMain enthält den Netzkino-HTTP-Adapter, JSON-Verarbeitung, VideoView und GitHub-Updates.
 - Bisher ist nur der direkte Netzkino-MP4-Zweig umgesetzt. Serien, weitere Anbieter, ResolveURL und Trakt sind offen.
 
-## Veröffentlichungen
+## Private Entwicklungsupdates
 
-Die App liest das neueste stabile Release aus Maximilianus1110/Kairos-Releases. Tag vX.Y.Z, APK-Name Kairos.apk. versionName entsprechend setzen, versionCode immer erhöhen. Vor dem Installationsdialog prüft die App Paket, Version und Signatur. Android prüft die Signatur erneut. Debug-Builds nur lokal testen. Für öffentliche Builds mit `./gradlew assembleRelease` bauen und die unsignierte APK mit zipalign und apksigner mit einem dauerhaft gesicherten eigenen Schlüssel signieren. Beim Wechsel vom Debug-Schlüssel ist einmalig eine Deinstallation erforderlich.
+Einmalig Kairos 0.1.1 per `adb install -r Kairos-0.1.1.apk` über die bisherige Debug-APK installieren. Den vorhandenen Signaturschlüssel weiterverwenden. In Kairos **GitHub-Token** öffnen und ein [Fine-grained Personal Access Token](https://github.com/settings/personal-access-tokens/new) für das Repository `Maximilianus1110/Kairos` mit **Contents → Read-only** hinterlegen. Das Token nur am TV eingeben.
 
-Zum Release den passenden Quellstand mit `git archive --format=zip -o Kairos-source.zip HEAD` beilegen. Keine Schlüssel oder privaten Konfigurationen einchecken.
+Danach **Update prüfen** auswählen und den Android-Installationsdialog bestätigen. Falls Android die Installationsberechtigung anfordert, Kairos erlauben und die Prüfung wiederholen.
+
+Private Entwicklungsstände verwenden einen Tag `vX.Y.Z`, eine höhere `versionCode` und ein Release-Asset `Kairos.apk`. Die Versionsnummer der APK muss zum Tag passen. Die APKs mit demselben lokalen Schlüssel signieren und diesen außerhalb von Git sichern. Kairos prüft Größe, Paketname, Version und Signatur vor dem Installationsdialog.
 
 ## Herkunft
 
