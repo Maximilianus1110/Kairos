@@ -11,8 +11,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal class UpdateToken(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "github-release-token"))
+internal class UpdateToken(context: Context, private val slot: String = "github-release-token") {
+    private val alias = if (slot == "github-release-token") "kairos-github-release-token" else "kairos-$slot"
+    private val file = AtomicFile(File(context.noBackupFilesDir, slot))
     private val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     fun read(): String? {
@@ -21,17 +22,17 @@ internal class UpdateToken(context: Context) {
         } catch (_: java.io.FileNotFoundException) {
             return null
         }
-        val key = keys.getKey(ALIAS, null) as? SecretKey ?: return null
+        val key = keys.getKey(alias, null) as? SecretKey ?: return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encrypted.copyOfRange(0, IV_SIZE)))
         return cipher.doFinal(encrypted, IV_SIZE, encrypted.size - IV_SIZE).decodeToString()
     }
 
     fun save(token: String) {
-        val key = keys.getKey(ALIAS, null) as? SecretKey ?: KeyGenerator
+        val key = keys.getKey(alias, null) as? SecretKey ?: KeyGenerator
             .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             .apply {
-                init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .build())
@@ -51,7 +52,6 @@ internal class UpdateToken(context: Context) {
     fun clear() = file.delete()
 
     private companion object {
-        const val ALIAS = "kairos-github-release-token"
         const val IV_SIZE = 12
     }
 }

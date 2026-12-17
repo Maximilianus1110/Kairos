@@ -1,6 +1,6 @@
 # Kairos
 
-Android-TV-Prototyp mit Kotlin Multiplatform und Compose. Die Startseite lädt Action, Thriller und Drama von Netzkino. Suchbegriffe gehen direkt an Netzkino. Es gibt keine eigene Anmeldung, Telemetrie oder Serverpflicht.
+Private Film- und Serien-App für Google TV. Die Oberfläche orientiert sich an Arctic Fuse 2. Links führt die Seitenleiste zu Entdecken, Filmen, Serien, Suche, Watchlist und Einstellungen. Mit Rechts geht es zurück in die Posterreihen. Im Player öffnet Steuerkreuz oben die Wiedergabesteuerung.
 
 ## Bauen und prüfen
 
@@ -12,14 +12,15 @@ adb install -r build/outputs/apk/debug/Kairos-debug.apk
 adb shell am start -n de.kairos.tv/.MainActivity
 ```
 
-TV-Test ab Android 7. Eine Kategorie wählen, einen Film starten und mit Zurück zum Katalog wechseln. Danach einen Suchbegriff wie „Liebe“ ausprobieren. Unter „Update prüfen“ kann Android die Erlaubnis zur Installation aus dieser Quelle verlangen.
+TV-Test ab Android 7. Einen Film und eine Serie öffnen, starten und mit Zurück zur gewählten Reihe wechseln. Im Player Wiedergabe, Staffelwechsel, Tonspuren und Episodenauswahl testen. Lokaler Verlauf und Watchlist stehen sofort bereit.
 
-## Aufbau
+## Katalog, Player und Trakt
 
-- `engine/` ist ein eingebundener Stand der eigenständigen Kairos Engine. Der Quellcommit steht in `engine/UPSTREAM_COMMIT`. Die Engine lässt sich mit `./gradlew -p engine jvmTest` separat testen. Die lokale Engine-Kopie dient als Grundlage, bis das private GitHub-Repo verfügbar ist.
-- Die Engine lädt Netzkino-Kategorien und durchsucht Netzkino und Internet Archive parallel. Suchergebnisse zeigen ihren Anbieter. Der Player erhält beim Öffnen eines Treffers die aufgelöste Stream-URL.
-- `commonMain` enthält den Compose-Katalog und die Versionsprüfung. `androidMain` enthält VideoView, In-App-Updates und die verschlüsselte Tokenablage. Desktop ist ein Kompilier- und Testziel.
-- Serien, weitere Anbieter, ResolveURL und Trakt sind offen. Die Bestandsaufnahme zur Portierung steht in `engine/README.md`.
+- Netzkino liefert Kategorien, Filme, Serien und Episoden. Internet Archive ergänzt die Filmsuche. Alternative Filmquellen erscheinen bei übereinstimmender IMDb-ID oder bei übereinstimmendem Titel und Produktionsjahr.
+- `engine/` ist ein eingebundener Stand der eigenständigen Kairos Engine. Der Quellcommit steht in `engine/UPSTREAM_COMMIT`. Die Engine lässt sich mit `./gradlew -p engine jvmTest` separat testen.
+- Media3 übernimmt Wiedergabe, Ton- und Untertitelspuren, Quellenwechsel und das Fortsetzen. Der Nachtmodus verwendet die Android-Audioeffekte, sofern die aktive Audiokette sie unterstützt.
+- Für Trakt in **Einstellungen** optional eine öffentliche Client-ID einer eigenen Trakt-App eingeben und den angezeigten Code am Handy bestätigen. Fortschritt und Watchlist synchronisieren sich für eindeutig zugeordnete Titel. Bei Bedarf einen TMDB API Read Access Token hinterlegen. TMDB ergänzt Metadaten und die Zuordnung für TheIntroDB.
+- Der Import und Export enthält nur die Wiedergabeeinstellungen. Trakt-, TMDB- und GitHub-Zugangsdaten liegen verschlüsselt auf dem Gerät.
 
 ## Private Entwicklungsupdates
 
@@ -31,4 +32,4 @@ Private Entwicklungsstände verwenden einen Tag `vX.Y.Z`, eine höhere `versionC
 
 ## Herkunft
 
-GPLv3, siehe LICENSE. VersionUtils.kt stammt unverändert aus NuvioMedia/NuvioTV, Commit a883c2a972786347bc8a6b7a0b035e1fee4b2367, app/src/main/java/com/nuvio/tv/updater/VersionUtils.kt. Der Netzkino-Adapter basiert auf dem Python-Modul plugin.video.xstream/sites/netzkino.py aus dem Kodi-Setup (GPLv3), für Kotlin und die Kategorieabfragen angepasst.
+GPLv3, siehe LICENSE. Die Herkunft übernommener Nuvio-Bausteine steht in den Quellen. VersionUtils.kt stammt unverändert aus NuvioMedia/NuvioTV, Commit a883c2a972786347bc8a6b7a0b035e1fee4b2367, app/src/main/java/com/nuvio/tv/updater/VersionUtils.kt. Der Netzkino-Adapter basiert auf dem Python-Modul plugin.video.xstream/sites/netzkino.py aus dem Kodi-Setup (GPLv3), für Kotlin und die Kategorieabfragen angepasst.

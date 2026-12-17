@@ -6,13 +6,15 @@ Kotlin-Multiplatform-Bibliothek für Katalog, parallele Suche und Stream-Auflös
 ./gradlew jvmTest
 ```
 
-Der direkte Netzkino-MP4-Zweig basiert auf `plugin.video.xstream/sites/netzkino.py`. Internet Archive verwendet wie das entsprechende xStream-Modul die Suche unter `advancedsearch.php`. Kairos beschränkt den Adapter auf entsprechend gekennzeichnete Public-Domain- oder CC0-Titel aus der Prelinger-Sammlung und prüft beim Auflösen erneut die Metadaten.
+Die Kataloge und die direkte MP4-Auflösung für Netzkino basieren auf `plugin.video.xstream/sites/netzkino.py`. Die Filmsuche kombiniert die vorhandene CAPI mit der GraphQL-Titelsuche. Netzkino liefert Poster, Hintergrundbilder und IMDb-IDs, soweit verfügbar. Internet Archive verwendet wie das entsprechende xStream-Modul die Suche unter `advancedsearch.php`. Kairos beschränkt den Adapter auf entsprechend gekennzeichnete Public-Domain- oder CC0-Titel aus der Prelinger-Sammlung und prüft beim Auflösen erneut die Metadaten.
+
+Filme und Serien lassen sich zusammen suchen. Der Serienkatalog liefert unabhängig von einer Suchanfrage Titel. Folgen sind nach Staffel und Folge sortiert und verwenden dieselbe Auflösung wie Filme. `movieSources` bietet alternative Filmquellen bei übereinstimmender IMDb-ID oder bei übereinstimmendem Titel und Produktionsjahr.
 
 ## Bestand aus dem Kodi-Setup
 
 | Bereich | Ergebnis der Prüfung |
 | --- | --- |
-| Netzkino | Direkte MP4-Suche und Kategorien portiert. GraphQL-Ergänzung, Serien und YouTube-Ausweichquelle offen. |
+| Netzkino | Direkte MP4-Suche, Kategorien, GraphQL-Filmsuche, Serien und Folgen portiert. YouTube-Ausweichquelle offen. |
 | Internet Archive | Titel-Suche und öffentliche MP4-Dateien portiert. Sammlungsmenüs, Sprachfilter und mehrteilige Einträge offen. |
 | Einschalten, Filmo, Kellerkino | Suche und Hoster-Auswahl führen über Kodi-Handler. Staffel- und Episodenansichten sind in diesen Modulen nicht vorhanden. |
 | Aniworld, Burning Series, Serienstream | Eigene Suche, Staffelmenüs und Episodenlisten. Die Kodi-GUI liefert aktuell die Parameter für die Hoster-Auswahl. |

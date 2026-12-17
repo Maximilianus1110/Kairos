@@ -1,0 +1,393 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package de.kairos.tv
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun KairosPlayer(
+    title: String,
+    sources: List<PlaybackSource>,
+    initialPositionMs: Long = 0,
+    initialProgressFraction: Float? = null,
+    segments: List<PlaybackSegment> = emptyList(),
+    episodes: List<PlaybackEpisode> = emptyList(),
+    hasNext: Boolean = false,
+    autoPlayNext: Boolean = true,
+    nightModeEnabled: Boolean = false,
+    notice: String? = null,
+    onNightModeChanged: (Boolean) -> Unit = {},
+    onProgress: (PlaybackEvent, PlaybackProgress) -> Unit = { _, _ -> },
+    onNext: () -> Unit = {},
+    onEpisode: (String) -> Unit = {},
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val currentSources by rememberUpdatedState(sources)
+    val progressCallback by rememberUpdatedState(onProgress)
+    val nextCallback by rememberUpdatedState(onNext)
+    val player = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            setAudioAttributes(AudioAttributes.DEFAULT, true)
+            setHandleAudioBecomingNoisy(true)
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setPreferredAudioLanguage("de")
+                .build()
+        }
+    }
+    var selectedSource by remember { mutableStateOf<PlaybackSource?>(null) }
+    var failedIds by remember { mutableStateOf(emptySet<String>()) }
+    var requestedPositionMs by remember { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var resumeFraction by remember {
+        mutableStateOf(initialProgressFraction?.takeIf { initialPositionMs <= 0L && it > 0f && it < 1f })
+    }
+    var positionMs by remember { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
+    var buffering by remember { mutableStateOf(false) }
+    var ended by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
+    var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
+    var nightModeRequested by remember { mutableStateOf(nightModeEnabled) }
+    var nightModeStatus by remember { mutableStateOf(NightModeStatus.OFF) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var interaction by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf<PlayerMenu?>(null) }
+    var countdown by remember { mutableIntStateOf(0) }
+    var autoNextCancelled by remember { mutableStateOf(false) }
+    val videoFocus = remember { FocusRequester() }
+
+    fun showControls() {
+        controlsVisible = true
+        interaction++
+    }
+
+    fun startSource(source: PlaybackSource, startMs: Long, play: Boolean) {
+        selectedSource = source
+        requestedPositionMs = startMs
+        positionMs = startMs
+        durationMs = 0
+        ready = false
+        buffering = true
+        ended = false
+        error = null
+        tracks = Tracks.EMPTY
+        countdown = 0
+        autoNextCancelled = false
+        val uri = Uri.parse(source.url)
+        val http = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(12_000)
+            .setDefaultRequestProperties(source.headers)
+        val subtitles = source.subtitles
+            .filter { source.headers.isEmpty() || sameOrigin(uri, Uri.parse(it.url)) }
+            .map {
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(it.url))
+                    .setMimeType(it.mimeType).setLanguage(it.language).setLabel(it.label).build()
+            }
+        val media = MediaItem.Builder().setMediaId(source.id).setUri(uri)
+            .setMimeType(source.mimeType).setSubtitleConfigurations(subtitles).build()
+        val mediaSource = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).createMediaSource(media)
+        player.setMediaSource(mediaSource, startMs)
+        player.playWhenReady = play
+        player.prepare()
+    }
+
+    LaunchedEffect(nightModeEnabled) { nightModeRequested = nightModeEnabled }
+    LaunchedEffect(notice) { if (!notice.isNullOrBlank()) showControls() }
+
+    DisposableEffect(player, context) {
+        var reportedPlaying = false
+        var sentStop = false
+
+        fun readProgress() {
+            if (ready) positionMs = player.currentPosition.coerceAtLeast(0L)
+            player.duration.takeIf { it > 0L }?.let { durationMs = it }
+        }
+
+        fun restoreFraction() {
+            val fraction = resumeFraction ?: return
+            if (player.duration > 0L && player.isCurrentMediaItemSeekable) {
+                val target = (player.duration.toDouble() * fraction).toLong()
+                resumeFraction = null
+                requestedPositionMs = target
+                player.seekTo(target)
+                positionMs = target
+            }
+        }
+
+        fun emit(event: PlaybackEvent) {
+            readProgress()
+            progressCallback(event, PlaybackProgress(positionMs, durationMs))
+        }
+
+        fun stop() {
+            if (!sentStop && (reportedPlaying || ready)) {
+                emit(PlaybackEvent.STOP)
+                sentStop = true
+                reportedPlaying = false
+            }
+        }
+
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+                if (isPlaying && !reportedPlaying) {
+                    restoreFraction()
+                    resumeFraction = null
+                    reportedPlaying = true
+                    sentStop = false
+                    emit(PlaybackEvent.START)
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reportedPlaying && player.playbackState != Player.STATE_ENDED &&
+                    player.playerError == null) {
+                    reportedPlaying = false
+                    emit(PlaybackEvent.PAUSE)
+                }
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
+                    ready = true
+                    if (state == Player.STATE_READY && !reportedPlaying) restoreFraction()
+                    readProgress()
+                }
+                if (state == Player.STATE_ENDED) {
+                    stop()
+                    ended = true
+                    showControls()
+                }
+            }
+
+            override fun onTracksChanged(value: Tracks) { tracks = value }
+            override fun onAudioSessionIdChanged(value: Int) { audioSessionId = value }
+
+            override fun onPlayerError(failure: PlaybackException) {
+                val lastPosition = if (ready) player.currentPosition.coerceAtLeast(0L) else requestedPositionMs
+                selectedSource?.let { failedIds = failedIds + it.id }
+                val alternative = nextPlaybackSource(currentSources, failedIds)
+                if (alternative != null) {
+                    startSource(alternative, lastPosition, true)
+                } else {
+                    error = "Quelle konnte nicht abgespielt werden (" + failure.errorCodeName + ")."
+                    showControls()
+                }
+            }
+        }
+        player.addListener(listener)
+        audioSessionId = player.audioSessionId
+        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) player.pause()
+        }
+        lifecycle?.addObserver(lifecycleObserver)
+        onDispose {
+            lifecycle?.removeObserver(lifecycleObserver)
+            stop()
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    LaunchedEffect(sources) {
+        when {
+            selectedSource == null -> sources.firstOrNull()?.let { startSource(it, requestedPositionMs, true) }
+            error != null -> nextPlaybackSource(sources, failedIds)?.let { startSource(it, positionMs, true) }
+        }
+    }
+
+    LaunchedEffect(player) {
+        var elapsed = 0
+        while (true) {
+            delay(500)
+            if (ready) {
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+                player.duration.takeIf { it > 0L }?.let { durationMs = it }
+            }
+            if (player.isPlaying) {
+                elapsed++
+                if (elapsed >= 30) {
+                    progressCallback(PlaybackEvent.PROGRESS, PlaybackProgress(positionMs, durationMs))
+                    elapsed = 0
+                }
+            } else elapsed = 0
+        }
+    }
+
+    DisposableEffect(nightModeRequested, audioSessionId) {
+        val effect = if (nightModeRequested) nightModeEffect(audioSessionId) else null
+        nightModeStatus = when {
+            !nightModeRequested -> NightModeStatus.OFF
+            effect != null -> NightModeStatus.ACTIVE
+            else -> NightModeStatus.UNAVAILABLE
+        }
+        onDispose { effect?.release() }
+    }
+
+    LaunchedEffect(controlsVisible, interaction, playing, ended, error, menu) {
+        if (controlsVisible && playing && !ended && error == null && menu == null) {
+            delay(5_000)
+            controlsVisible = false
+        }
+    }
+    LaunchedEffect(controlsVisible) {
+        if (!controlsVisible) videoFocus.requestFocus()
+    }
+    LaunchedEffect(ended, hasNext, autoPlayNext, autoNextCancelled) {
+        if (ended && hasNext && autoPlayNext && !autoNextCancelled) {
+            for (seconds in 15 downTo 1) {
+                countdown = seconds
+                delay(1_000)
+            }
+            countdown = 0
+            nextCallback()
+        } else countdown = 0
+    }
+
+    BackHandler { if (menu != null) menu = null else onClose() }
+
+    fun seekTo(position: Long) {
+        if (!player.isCurrentMediaItemSeekable) return
+        val target = position.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        player.seekTo(target)
+        positionMs = target
+    }
+
+    fun seekBy(deltaMs: Long) = seekTo(player.currentPosition + deltaMs)
+
+    fun togglePlayback() {
+        showControls()
+        when {
+            ended -> selectedSource?.let { startSource(it, 0L, true) }
+            error != null -> {
+                failedIds = emptySet()
+                selectedSource?.let { startSource(it, positionMs, true) }
+            }
+            player.playWhenReady -> player.pause()
+            else -> player.play()
+        }
+    }
+
+    val segment = if (ended || error != null) null else findActiveSegment(segments, positionMs, durationMs)
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { key ->
+            if (key.type != KeyEventType.KeyDown || menu != null) return@onPreviewKeyEvent false
+            val wasHidden = !controlsVisible
+            showControls()
+            when (key.key) {
+                Key.MediaPlayPause -> { togglePlayback(); true }
+                Key.MediaPlay -> { player.play(); true }
+                Key.MediaPause -> { player.pause(); true }
+                Key.MediaFastForward -> { seekBy(30_000L); true }
+                Key.MediaRewind -> { seekBy(-10_000L); true }
+                Key.DirectionLeft -> if (wasHidden) { seekBy(-10_000L); true } else false
+                Key.DirectionRight -> if (wasHidden) { seekBy(30_000L); true } else false
+                Key.DirectionUp, Key.DirectionDown, Key.DirectionCenter, Key.Enter -> wasHidden
+                else -> false
+            }
+        },
+    ) {
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    useController = false
+                    isFocusable = false
+                    isClickable = false
+                    this.player = player
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            onReset = null,
+            onRelease = { it.player = null },
+        )
+        Box(Modifier.fillMaxSize().focusRequester(videoFocus).focusable(enabled = !controlsVisible))
+        PlayerOverlay(
+            title = title, source = selectedSource?.label, positionMs = positionMs, durationMs = durationMs,
+            playing = playing, loading = buffering && !ended && error == null && sources.isNotEmpty(),
+            error = error ?: if (sources.isEmpty()) "Keine abspielbare Quelle gefunden." else null,
+            notice = notice,
+            ended = ended, visible = controlsVisible, hasNext = hasNext, hasEpisodes = episodes.isNotEmpty(),
+            countdown = countdown,
+            segment = segment, nightMode = nightModeStatus, menu = menu,
+            onShowControls = ::showControls, onPlayPause = ::togglePlayback,
+            onSeek = ::seekBy, onSeekTo = ::seekTo,
+            onSkip = { segment?.let { seekTo(it.endMs) } },
+            onMenu = {
+                if (ended) autoNextCancelled = true
+                menu = it
+                showControls()
+            },
+            onNightMode = {
+                nightModeRequested = !nightModeRequested
+                onNightModeChanged(nightModeRequested)
+            },
+            onCancelNext = { autoNextCancelled = true },
+            onNext = {
+                autoNextCancelled = true
+                onNext()
+            },
+            onClose = onClose,
+        )
+        menu?.let { selectedMenu ->
+            val options = when (selectedMenu) {
+                PlayerMenu.SOURCES -> sources.map { source ->
+                    val label = if (source.id in failedIds) source.label + " (fehlgeschlagen)" else source.label
+                    PlayerOption(label, source.id == selectedSource?.id) {
+                        failedIds = emptySet()
+                        startSource(source, if (ended) 0L else positionMs, player.playWhenReady || error != null)
+                    }
+                }
+                PlayerMenu.EPISODES -> episodes.map { episode ->
+                    PlayerOption(episode.title, episode.active) {
+                        if (!episode.active) onEpisode(episode.id)
+                    }
+                }
+                PlayerMenu.AUDIO -> playbackTrackOptions(player, tracks, C.TRACK_TYPE_AUDIO)
+                PlayerMenu.SUBTITLES -> playbackTrackOptions(player, tracks, C.TRACK_TYPE_TEXT)
+            }
+            PlayerPicker(selectedMenu.title, options) { menu = null; showControls() }
+        }
+    }
+}
+
+private fun sameOrigin(first: Uri, second: Uri): Boolean {
+    fun Uri.effectivePort(): Int =
+        if (port != -1) port else if (scheme.equals("https", ignoreCase = true)) 443 else 80
+    return first.scheme.equals(second.scheme, ignoreCase = true) &&
+        first.host != null && first.host.equals(second.host, ignoreCase = true) &&
+        first.effectivePort() == second.effectivePort()
+}

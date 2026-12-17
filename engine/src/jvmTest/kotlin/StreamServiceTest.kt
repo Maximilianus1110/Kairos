@@ -51,6 +51,20 @@ class StreamServiceTest {
         assertNull(provider.resolve(MediaId(provider.id, "restricted")))
     }
 
+    @Test
+    fun alternativeMoviesNeedMatchingImdbOrTitleAndYear() = runBlocking {
+        val movie = Movie(MediaId("primary", "first"), "Filmtitel", "2020", imdb = "tt1234567")
+        val alternate = Movie(MediaId("second", "same-film"), "Übersetzter Titel", "", imdb = "tt1234567")
+        val remake = Movie(MediaId("second", "new-film"), "Filmtitel", "2024")
+        val sameTitle = Movie(MediaId("second", "same-title"), "Film-Titel", "2020")
+        val conflictingImdb = Movie(MediaId("second", "other"), "Filmtitel", "2020", imdb = "tt8765432")
+        val service = StreamService(listOf(
+            provider("primary") { error("The selected source should not be searched again") },
+            provider("second") { listOf(alternate, remake, sameTitle, conflictingImdb) }
+        ))
+        assertEquals(listOf(movie, alternate, sameTitle), service.movieSources(movie))
+    }
+
     private fun provider(source: String, load: suspend () -> List<Movie>) = object : StreamProvider {
         override val id = source
         override val name = source

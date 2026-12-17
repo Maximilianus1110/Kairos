@@ -1,6 +1,7 @@
 package de.kairos.tv
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -10,45 +11,36 @@ import java.net.URL
 
 fun localStreamService(): StreamService = StreamService(listOf(NetzkinoProvider(), InternetArchiveProvider()))
 
-private suspend fun getJson(url: String): JsonObject = runInterruptible(Dispatchers.IO) {
+internal suspend fun getJson(url: String): JsonObject = fetchJson(url)
+
+internal suspend fun fetchJson(url: String, payload: JsonObject? = null): JsonObject = runInterruptible(Dispatchers.IO) {
     val connection = URL(url).openConnection() as HttpURLConnection
     connection.connectTimeout = 8_000
     connection.readTimeout = 12_000
     connection.setRequestProperty("User-Agent", "Kairos")
     try {
+        if (payload != null) {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+        }
         connection.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
     } finally {
         connection.disconnect()
     }
 }
 
-private fun JsonObject.string(key: String) =
+internal fun JsonObject.string(key: String) =
     get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
-private fun JsonObject.obj(key: String) = get(key) as? JsonObject
-private fun JsonObject.array(key: String) = get(key) as? JsonArray
-private fun JsonObject.firstText(key: String) =
-    array(key)?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+internal fun JsonObject.obj(key: String) = get(key) as? JsonObject
+internal fun JsonObject.array(key: String) = get(key) as? JsonArray
+internal fun JsonObject.firstText(key: String) =
+    (array(key)?.firstOrNull() ?: get(key)).primitiveText()
 
-internal class NetzkinoProvider(private val fetch: suspend (String) -> JsonObject = ::getJson) : StreamProvider {
-    override val id = "netzkino"
-    override val name = "Netzkino"
-    override val categories = Category.entries.toSet()
+internal fun JsonElement?.primitiveText() = this?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 
-    override suspend fun catalog(category: Category) = movies(Netzkino.categoryUrl(category))
-    override suspend fun search(query: String) = movies(Netzkino.searchUrl(query))
-    override suspend fun resolve(id: MediaId) = Netzkino.streamUrl(id)
-
-    private suspend fun movies(url: String): List<Movie> {
-        val posts = fetch(url).array("posts") ?: error("Missing posts")
-        return posts.mapNotNull { item ->
-            val movie = item as? JsonObject ?: return@mapNotNull null
-            val fields = movie.obj("custom_fields") ?: return@mapNotNull null
-            val drm = fields.get("drm")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
-            Netzkino.movie(movie.string("title"), fields.firstText("Jahr"), fields.firstText("Streaming"),
-                drm?.asString?.equals("false", ignoreCase = true) != true)
-        }
-    }
-}
+internal fun JsonObject.objects(key: String): List<JsonObject> = array(key)?.mapNotNull { it as? JsonObject }.orEmpty()
 
 internal class InternetArchiveProvider(private val fetch: suspend (String) -> JsonObject = ::getJson) : StreamProvider {
     override val id = "internet-archive"
@@ -60,7 +52,7 @@ internal class InternetArchiveProvider(private val fetch: suspend (String) -> Js
         val filter = "mediatype:movies AND collection:prelinger AND licenseurl:*publicdomain* AND " +
             "title:(${terms.joinToString(" AND ") { "\"$it\"" }})"
         val response = fetch("https://archive.org/advancedsearch.php?q=${encode(filter)}" +
-            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=year&fl%5B%5D=licenseurl&rows=25&output=json")
+            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=year&fl%5B%5D=description&fl%5B%5D=licenseurl&rows=25&output=json")
             .obj("response")?.array("docs") ?: error("Missing archive search results")
         return response.mapNotNull {
             val item = it as? JsonObject ?: return@mapNotNull null
@@ -68,7 +60,11 @@ internal class InternetArchiveProvider(private val fetch: suspend (String) -> Js
             val title = item.string("title")
             if (!identifierPattern.matches(identifier) || title.isBlank() || !publicDomain(item)) return@mapNotNull null
             val year = item.get("year")?.takeIf { year -> year.isJsonPrimitive }?.asString.orEmpty()
-            Movie(MediaId(id, identifier), title, year)
+            Movie(
+                MediaId(id, identifier), title, year,
+                artwork = "https://archive.org/services/img/$identifier",
+                overview = item.firstText("description").replace(Regex("<[^>]+>"), " ").trim().takeIf(String::isNotEmpty)
+            )
         }
     }
 
