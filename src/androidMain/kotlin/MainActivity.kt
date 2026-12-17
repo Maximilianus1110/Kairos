@@ -55,7 +55,7 @@ private fun MainActivity.TvExperience(
     var selected by remember { mutableStateOf<TvEntry?>(null) }
     var episodeList by remember { mutableStateOf(emptyList<TvEntry>()) }
     var playing by remember { mutableStateOf<TvPlayback?>(null) }
-    var preloaded by remember { mutableStateOf<Pair<String, PlaybackSource>?>(null) }
+    var preloaded by remember { mutableStateOf<Pair<String, List<PlaybackSource>>?>(null) }
     var request by remember { mutableStateOf<Job?>(null) }
     var counter by remember { mutableIntStateOf(0) }
     var nightMode by remember { mutableStateOf(settings.nightMode) }
@@ -106,11 +106,11 @@ private fun MainActivity.TvExperience(
                                 TraktMediaId(TraktMediaKind.SHOW, tmdb = it.showTmdb, imdb = it.showImdb)
                             }), imdb = resolved.seriesImdb)
                     }
-                val selectedLink = preloaded?.takeIf { it.first == resolved.key }?.second
-                    ?: streams.source(resolved.id)
-                val links = if (selectedLink == null && resolved.isMovie()) {
+                val selectedLinks = preloaded?.takeIf { it.first == resolved.key }?.second
+                    ?: streams.playbackSources(resolved.id)
+                val links = if (selectedLinks.isEmpty() && resolved.isMovie()) {
                     streams.alternatives(resolved)
-                } else listOfNotNull(selectedLink)
+                } else selectedLinks
                 if (links.isEmpty()) {
                     if (selected == null) notice = "Bei den verfügbaren Quellen wurde kein Stream gefunden."
                     else detailNotice = "Bei den verfügbaren Quellen wurde kein Stream gefunden."
@@ -288,8 +288,8 @@ private fun MainActivity.TvExperience(
     LaunchedEffect(playing?.session, playing?.next?.key) {
         val active = playing ?: return@LaunchedEffect
         val next = active.next ?: return@LaunchedEffect
-        val source = streams.source(next.id)
-        if (source != null && playing?.session == active.session) preloaded = next.key to source
+        val sources = streams.playbackSources(next.id)
+        if (sources.isNotEmpty() && playing?.session == active.session) preloaded = next.key to sources
     }
 
     val progressShelf = TvShelf("Weiterschauen", library.progress.filter { !it.seen && it.progressPercent > 0 }
@@ -420,18 +420,23 @@ private suspend fun StreamService.restoreLibraryEntry(entry: TvEntry, metadata: 
     return enriched.copy(item = enriched.item.copy(canonical = enriched.item.canonical ?: entry.item.canonical))
 }
 
-private suspend fun StreamService.source(id: MediaId): PlaybackSource? = try {
-    resolve(id)?.let { PlaybackSource("${id.provider}:${id.value}", sourceName(id), it) }
+private suspend fun StreamService.playbackSources(id: MediaId): List<PlaybackSource> = try {
+    val provider = sourceName(id)
+    streams(id).mapIndexed { index, stream ->
+        val label = listOf(provider, stream.label).filter(String::isNotBlank).distinct().joinToString(" · ")
+        PlaybackSource("${id.provider}:${id.value}:$index", label, stream.url,
+            mimeType = stream.mimeType, headers = stream.headers)
+    }
 } catch (e: CancellationException) {
     throw e
 } catch (_: Exception) {
-    null
+    emptyList()
 }
 
 private suspend fun StreamService.alternatives(entry: TvEntry): List<PlaybackSource> = supervisorScope {
     movieSources(Movie(entry.id, entry.item.title, entry.item.year, imdb = entry.imdb))
-        .filter { it.id != entry.id }.take(5).map { candidate -> async { source(candidate.id) } }
-        .awaitAll().filterNotNull()
+        .filter { it.id != entry.id }.take(4).map { candidate -> async { playbackSources(candidate.id) } }
+        .awaitAll().flatten().distinctBy(PlaybackSource::url)
 }
 
 private fun List<TvEntry>.nextAfter(id: MediaId): TvEntry? {

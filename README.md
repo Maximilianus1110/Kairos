@@ -16,7 +16,7 @@ TV-Test ab Android 7. Einen Film und eine Serie öffnen, starten und mit Zurück
 
 ## Katalog, Player und Trakt
 
-- Netzkino liefert Kategorien, Filme, Serien und Episoden. Internet Archive ergänzt die Filmsuche. Alternative Filmquellen erscheinen bei übereinstimmender IMDb-ID oder bei übereinstimmendem Titel und Produktionsjahr.
+- Netzkino liefert Kategorien, Filme, Serien und Episoden. Internet Archive und die eingebundenen xStream-Provider erweitern die Suche. Kairos zeigt aufgelöste Hoster im Player unter **Quellen** an. Alternative Filmquellen erscheinen bei übereinstimmender IMDb-ID oder bei übereinstimmendem Titel und Produktionsjahr. Der Stand je Anbieter ist in `engine/README.md` dokumentiert.
 - `engine/` ist ein eingebundener Stand der eigenständigen Kairos Engine. Der Quellcommit steht in `engine/UPSTREAM_COMMIT`. Die Engine lässt sich mit `./gradlew -p engine jvmTest` separat testen.
 - Media3 übernimmt Wiedergabe, Ton- und Untertitelspuren, Quellenwechsel und das Fortsetzen. Der Nachtmodus verwendet die Android-Audioeffekte, sofern die aktive Audiokette sie unterstützt.
 - Für Trakt in **Einstellungen** optional eine öffentliche Client-ID einer eigenen Trakt-App eingeben und den angezeigten Code am Handy bestätigen. Fortschritt und Watchlist synchronisieren sich für eindeutig zugeordnete Titel. Bei Bedarf einen TMDB API Read Access Token hinterlegen. TMDB ergänzt Metadaten und die Zuordnung für TheIntroDB.

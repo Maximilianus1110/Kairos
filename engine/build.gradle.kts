@@ -8,6 +8,9 @@ kotlin {
     sourceSets {
         commonMain.dependencies { implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0") }
         commonTest.dependencies { implementation(kotlin("test")) }
-        jvmMain.dependencies { implementation("com.google.code.gson:gson:2.10.1") }
+        jvmMain.dependencies {
+            implementation("com.google.code.gson:gson:2.10.1")
+            implementation("org.jsoup:jsoup:1.19.1")
+        }
     }
 }

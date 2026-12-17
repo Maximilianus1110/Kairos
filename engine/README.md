@@ -10,19 +10,22 @@ Die Kataloge und die direkte MP4-Auflösung für Netzkino basieren auf `plugin.v
 
 Filme und Serien lassen sich zusammen suchen. Der Serienkatalog liefert unabhängig von einer Suchanfrage Titel. Folgen sind nach Staffel und Folge sortiert und verwenden dieselbe Auflösung wie Filme. `movieSources` bietet alternative Filmquellen bei übereinstimmender IMDb-ID oder bei übereinstimmendem Titel und Produktionsjahr.
 
-## Bestand aus dem Kodi-Setup
+## xStream-Quellen
 
-| Bereich | Ergebnis der Prüfung |
+Kairos durchsucht die eingebundenen Anbieter parallel. Der Player erhält eine Liste direkter URLs samt Hostername und den HTTP-Headern des jeweiligen Players. Hoster liefern verschiedene Formate und ändern ihre Schnittstellen. Die Liste zeigt nur aufgelöste Links. Wenn ein Link beim Start fehlschlägt, probiert Media3 weitere aufgelöste Links.
+
+| Anbieter | Anbindung |
 | --- | --- |
-| Netzkino | Direkte MP4-Suche, Kategorien, GraphQL-Filmsuche, Serien und Folgen portiert. YouTube-Ausweichquelle offen. |
-| Internet Archive | Titel-Suche und öffentliche MP4-Dateien portiert. Sammlungsmenüs, Sprachfilter und mehrteilige Einträge offen. |
-| Einschalten, Filmo, Kellerkino | Suche und Hoster-Auswahl führen über Kodi-Handler. Staffel- und Episodenansichten sind in diesen Modulen nicht vorhanden. |
-| Aniworld, Burning Series, Serienstream | Eigene Suche, Staffelmenüs und Episodenlisten. Die Kodi-GUI liefert aktuell die Parameter für die Hoster-Auswahl. |
-| Animetoast, API-Sites | Staffel- und Episodenfunktionen, direkter ResolveURL-Import. Animetoast enthält zusätzlich parallele Suche und AJAX-Mechanismen. |
-| Filmpalast, HDFilme, KinoGer, Streamcloud | Episoden und paginierte Suche. KinoGer verwendet zusätzlich Python-Cookie-Verwaltung. |
-| Megakino, Moflix-Stream, Movie2k | Episodenfunktionen und Hoster-Auswahl. Megakino durchsucht mehrere Seiten, Moflix gleicht mehrere Suchtitel ab, Movie2k baut seine Hosterliste separat auf. |
-| Gemeinsame Kodi-Abhängigkeit | Alle 17 Dateien in `sites/` referenzieren `cGui`. Anbietereinstellungen, HTTP-Handler und übergebene Menüparameter separat erfassen. |
-| Hoster | xStream und der separate Scraper verwenden ResolveURL. Hoster einzeln auf direkte oder dokumentierte Schnittstellen prüfen. |
-| Episoden und Vorausladen | Staffel- und Episodenzuordnung sowie Quellenauswahl liegen im Scraper. Vorausladen und Kodi-Playerereignisse gehören in die Wiedergabeintegration. |
+| Netzkino, Internet Archive | Bestehende Kataloge und direkte Streams. |
+| Filmpalast, HDFilme | Filmsuche und Hoster-Auswahl. Filmpalast wertet zusätzlich Folgenpfade aus. In Live-Tests lieferte „Batman Begins“ bei beiden Anbietern Mediendaten. |
+| Streamcloud | Suchseite der aktuellen Domain, Filme, Serien und veröffentlichte Embed-Links. |
+| AniWorld, Serienstream | Suche, Staffeln, Folgen und Player-Links, nach Sprache geordnet. |
+| AnimeToast, Moflix | Suche, Folgen und die beim Anbieter veröffentlichten Player-Endpunkte. |
+| Einschalten, Filmo, Kellerkino, Movie2k | Filmsuche und Auflösung der Quellen, deren Player oder API eine Medienadresse liefern. |
+| Burning Series | Die Kodi-Auflösung verlangt eine CAPTCHA-Prüfung. |
+| KinoGer | Die Suchanfragen lieferten beim Test HTTP 403. |
+| Megakino und API-Sites | Megakino lieferte eine Browser-Vorschaltseite. Der konfigurierte API-Suchendpunkt antwortete mit HTTP 404. |
+
+Die Hoster-Unterstützung umfasst direkte MP4-, HLS- und DASH-Links, öffentliche Player-APIs von Vidara und FireStream, Streamtape-Links aus der Player-Seite sowie VOE-Playerdaten, wenn die Seite sie bereitstellt. Die entsprechenden GPLv3-ResolveURL-Adapter dienen als Grundlage. Einzelne Titel können Quellen haben, die Kairos noch nicht auflösen kann.
 
 GPLv3. Siehe LICENSE.

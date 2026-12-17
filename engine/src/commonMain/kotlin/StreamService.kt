@@ -43,6 +43,13 @@ data class CatalogResult(
     val series: List<Series> = emptyList()
 )
 
+data class ResolvedStream(
+    val url: String,
+    val label: String,
+    val mimeType: String? = null,
+    val headers: Map<String, String> = emptyMap()
+)
+
 interface StreamProvider {
     val id: String
     val name: String
@@ -56,6 +63,8 @@ interface StreamProvider {
     suspend fun searchSeries(query: String): List<Series> = emptyList()
     suspend fun episodes(id: MediaId): List<Episode> = emptyList()
     suspend fun resolve(id: MediaId): String?
+    suspend fun streams(id: MediaId): List<ResolvedStream> =
+        resolve(id)?.let { listOf(ResolvedStream(it, name)) }.orEmpty()
 }
 
 class StreamService(private val providers: List<StreamProvider>) {
@@ -94,6 +103,9 @@ class StreamService(private val providers: List<StreamProvider>) {
 
     suspend fun resolve(id: MediaId): String? =
         providers.firstOrNull { it.id == id.provider }?.resolve(id)
+
+    suspend fun streams(id: MediaId): List<ResolvedStream> =
+        providers.firstOrNull { it.id == id.provider }?.streams(id).orEmpty().distinctBy(ResolvedStream::url)
 
     fun sourceName(id: MediaId): String =
         providers.firstOrNull { it.id == id.provider }?.name.orEmpty()

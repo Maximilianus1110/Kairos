@@ -22,7 +22,7 @@ kotlin {
 android {
     namespace = "de.kairos.tv"
     compileSdk = 35
-    defaultConfig { minSdk = 24; targetSdk = 35; versionCode = 5; versionName = "0.2.0" }
+    defaultConfig { minSdk = 24; targetSdk = 35; versionCode = 6; versionName = "0.2.1" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
