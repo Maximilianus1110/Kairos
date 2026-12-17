@@ -46,7 +46,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -54,6 +54,7 @@ import de.kairos.mobile.KairosAppContainer
 import de.kairos.mobile.MobilePlaybackRequest
 import de.kairos.mobile.R
 import de.kairos.shared.model.TmdbEpisode
+import de.kairos.tv.KairosNetworkConfig
 import de.kairos.tv.PlaybackEvent
 import de.kairos.tv.PlaybackSegment
 import de.kairos.tv.PlaybackSource
@@ -186,9 +187,7 @@ fun MobilePlayerScreen(
         nextCancelled = false
 
         val uri = Uri.parse(source.url)
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(12_000)
+        val httpFactory = OkHttpDataSource.Factory(KairosNetworkConfig.mediaClient)
             .setDefaultRequestProperties(source.headers)
         val mediaItem = MediaItem.Builder()
             .setMediaId(source.id)

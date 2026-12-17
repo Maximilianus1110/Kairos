@@ -10,12 +10,13 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.supervisorScope
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.io.ByteArrayOutputStream
 import java.net.CookieManager
-import java.net.HttpURLConnection
-import java.net.InetAddress
 import java.net.URI
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -47,63 +48,60 @@ private suspend fun requestSite(
     extraHeaders: Map<String, String> = emptyMap(), cookies: CookieManager? = null
 ): SiteResponse =
     runInterruptible(Dispatchers.IO) {
-    var address = webAddress(url, url) ?: error("Invalid site address")
-    repeat(5) {
-        val uri = URI(address)
-        require(InetAddress.getAllByName(uri.host).none { it.isLoopbackAddress || it.isAnyLocalAddress ||
-            it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
-            it.hostAddress.startsWith("fc", true) || it.hostAddress.startsWith("fd", true) })
-        val connection = uri.toURL().openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 6_000
-        connection.readTimeout = 7_000
-        connection.setRequestProperty("User-Agent", PLAYER_AGENT)
-        connection.setRequestProperty("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-        if (referer != null) connection.setRequestProperty("Referer", referer)
-        cookies?.get(uri, emptyMap())?.forEach { (key, values) ->
-            values.forEach { connection.addRequestProperty(key, it) }
-        }
-        try {
+        var address = webAddress(url, url) ?: error("Invalid site address")
+        repeat(5) {
+            val uri = URI(address)
+            // SSRF-Schutz über den aktiven Resolver (DoH oder System-DNS): niemals lokale/private Netze ansprechen.
+            require(KairosNetworkConfig.dns.lookup(uri.host).none {
+                it.isLoopbackAddress || it.isAnyLocalAddress ||
+                    it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
+                    it.hostAddress.startsWith("fc", true) || it.hostAddress.startsWith("fd", true)
+            })
+            val reqBuilder = Request.Builder()
+                .url(address)
+                .header("User-Agent", PLAYER_AGENT)
+                .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
+            if (referer != null) reqBuilder.header("Referer", referer)
+            cookies?.get(uri, emptyMap())?.forEach { (key, values) ->
+                values.forEach { reqBuilder.addHeader(key, it) }
+            }
             if (payload != null || form != null) {
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type",
-                    if (form == null) "application/json" else "application/x-www-form-urlencoded; charset=UTF-8")
-                connection.setRequestProperty("Origin", "${uri.scheme}://${uri.host}")
-                extraHeaders.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-                connection.outputStream.bufferedWriter().use { it.write(form ?: payload.toString()) }
+                val mediaType = (if (form == null) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=UTF-8")
+                    .toMediaType()
+                reqBuilder.header("Origin", "${uri.scheme}://${uri.host}")
+                extraHeaders.forEach { (name, value) -> reqBuilder.header(name, value) }
+                reqBuilder.post((form ?: payload.toString()).toRequestBody(mediaType))
             }
-            val status = connection.responseCode
-            cookies?.put(uri, connection.headerFields)
-            if (status in setOf(301, 302, 303, 307, 308)) {
-                check(payload == null && form == null) { "Unexpected redirect for player API" }
-                address = webAddress(address, connection.getHeaderField("Location").orEmpty())
-                    ?: error("Invalid redirect")
-            } else {
-                check(status in 200..299) { "HTTP $status" }
-                val type = connection.contentType.orEmpty().substringBefore(';').lowercase()
-                if (type.startsWith("video/") || "mpegurl" in type || "dash+xml" in type) {
-                    return@runInterruptible SiteResponse(address, "", type)
-                }
-                val bytes = connection.inputStream.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(16_384)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        check(output.size() + count <= 4_000_000) { "Page exceeds limit" }
-                        output.write(buffer, 0, count)
+            KairosNetworkConfig.siteClient.newCall(reqBuilder.build()).execute().use { response ->
+                val status = response.code
+                cookies?.put(uri, response.headers.toMultimap())
+                if (status in setOf(301, 302, 303, 307, 308)) {
+                    check(payload == null && form == null) { "Unexpected redirect for player API" }
+                    address = webAddress(address, response.header("Location").orEmpty())
+                        ?: error("Invalid redirect")
+                } else {
+                    check(status in 200..299) { "HTTP $status" }
+                    val type = response.header("Content-Type").orEmpty().substringBefore(';').lowercase()
+                    if (type.startsWith("video/") || "mpegurl" in type || "dash+xml" in type) {
+                        return@runInterruptible SiteResponse(address, "", type)
                     }
-                    output.toByteArray()
+                    val bytes = response.body?.byteStream()?.use { input ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(16_384)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            check(output.size() + count <= 4_000_000) { "Page exceeds limit" }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    } ?: ByteArray(0)
+                    return@runInterruptible SiteResponse(address, bytes.toString(Charsets.UTF_8), type)
                 }
-                return@runInterruptible SiteResponse(address, bytes.toString(Charsets.UTF_8), type)
             }
-        } finally {
-            connection.disconnect()
         }
+        error("Too many redirects")
     }
-    error("Too many redirects")
-}
 
 private val allowedHttpsPorts = setOf(-1, 443, 2053, 2083, 2087, 2096, 4443, 8443)
 

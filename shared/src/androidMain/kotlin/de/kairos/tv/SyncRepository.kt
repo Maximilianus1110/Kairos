@@ -95,8 +95,8 @@ class AndroidSyncRepository private constructor(context: Context) {
         }
     }
 
-    suspend fun beginTrakt(clientId: String): TraktDeviceCode = withContext(Dispatchers.IO) {
-        api.begin(clientId)
+    suspend fun beginTrakt(clientId: String, clientSecret: String = ""): TraktDeviceCode = withContext(Dispatchers.IO) {
+        api.begin(clientId, clientSecret)
     }
 
     suspend fun connectTrakt(clientId: String, code: TraktDeviceCode) = withContext(Dispatchers.IO) {

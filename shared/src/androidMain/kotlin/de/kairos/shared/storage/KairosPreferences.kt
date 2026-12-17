@@ -2,6 +2,8 @@ package de.kairos.shared.storage
 
 import android.content.Context
 import de.kairos.shared.model.SourceSelectionMode
+import de.kairos.tv.KairosDnsMode
+import de.kairos.tv.KairosNetworkConfig
 import de.kairos.tv.UpdateToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +14,7 @@ data class KairosSettingsSnapshot(
     val autoPlayNext: Boolean = true,
     val nightMode: Boolean = false,
     val sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.AUTO_PLAY,
+    val dnsMode: KairosDnsMode = KairosDnsMode.CLOUDFLARE,
     val compactLibraryGrid: Boolean = false,
     val disabledProviderIds: Set<String> = emptySet(),
     val recentSearches: List<String> = emptyList(),
@@ -29,7 +32,7 @@ class KairosPreferences(
     private val prefs = context.applicationContext.getSharedPreferences("kairos-mobile-prefs", Context.MODE_PRIVATE)
     private val encryptedTmdb = UpdateToken(context.applicationContext, "tmdb-token")
 
-    private val _state = MutableStateFlow(loadSnapshot())
+    private val _state = MutableStateFlow(loadSnapshot().also { KairosNetworkConfig.dnsMode = it.dnsMode })
     val state: StateFlow<KairosSettingsSnapshot> = _state.asStateFlow()
 
     fun effectiveTmdbToken(): String? {
@@ -65,6 +68,12 @@ class KairosPreferences(
 
     fun setSourceSelectionMode(mode: SourceSelectionMode) {
         prefs.edit().putString(KEY_SOURCE_MODE, mode.name).apply()
+        refresh()
+    }
+
+    fun setDnsMode(mode: KairosDnsMode) {
+        prefs.edit().putString(KEY_DNS_MODE, mode.name).apply()
+        KairosNetworkConfig.dnsMode = mode
         refresh()
     }
 
@@ -112,6 +121,9 @@ class KairosPreferences(
         val mode = prefs.getString(KEY_SOURCE_MODE, SourceSelectionMode.AUTO_PLAY.name)
             ?.let { runCatching { SourceSelectionMode.valueOf(it) }.getOrNull() }
             ?: SourceSelectionMode.AUTO_PLAY
+        val dns = prefs.getString(KEY_DNS_MODE, KairosDnsMode.CLOUDFLARE.name)
+            ?.let { runCatching { KairosDnsMode.valueOf(it) }.getOrNull() }
+            ?: KairosDnsMode.CLOUDFLARE
         val recent = runCatching {
             val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return@runCatching emptyList()
             val arr = JSONArray(raw)
@@ -122,6 +134,7 @@ class KairosPreferences(
             autoPlayNext = prefs.getBoolean(KEY_AUTOPLAY, true),
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
             sourceSelectionMode = mode,
+            dnsMode = dns,
             compactLibraryGrid = prefs.getBoolean(KEY_COMPACT_GRID, false),
             disabledProviderIds = prefs.getStringSet(KEY_DISABLED_PROVIDERS, emptySet()).orEmpty().toSet(),
             recentSearches = recent,
@@ -134,6 +147,7 @@ class KairosPreferences(
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_NIGHT_MODE = "night_mode"
         const val KEY_SOURCE_MODE = "source_selection_mode"
+        const val KEY_DNS_MODE = "dns_mode"
         const val KEY_COMPACT_GRID = "compact_library_grid"
         const val KEY_DISABLED_PROVIDERS = "disabled_providers"
         const val KEY_RECENT_SEARCHES = "recent_searches"

@@ -6,7 +6,8 @@ class TraktDeviceCode internal constructor(
     val verificationUrl: String,
     internal val expiresAtMs: Long,
     internal val intervalMs: Long,
-    internal val clientId: String
+    internal val clientId: String,
+    internal val clientSecret: String = ""
 ) {
     override fun toString(): String = "TraktDeviceCode(verificationUrl=$verificationUrl)"
 }

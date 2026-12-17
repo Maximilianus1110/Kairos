@@ -132,8 +132,13 @@
     <string name="profile_trakt_connect">Trakt verbinden</string>
     <string name="profile_trakt_sync_now">Jetzt synchronisieren</string>
     <string name="profile_trakt_disconnect">Trennen</string>
-    <string name="profile_trakt_client_id_hint">Öffentliche Trakt Client-ID</string>
+    <string name="profile_trakt_client_id_hint">Trakt Client-ID</string>
+    <string name="profile_trakt_client_secret_hint">Trakt Client-Secret (für eigene Trakt-Apps)</string>
+    <string name="profile_trakt_credentials_hint">Erhältlich unter trakt.tv/oauth/applications in deiner eigenen Trakt-App. Wird verschlüsselt auf dem Gerät gespeichert.</string>
     <string name="profile_trakt_code_instruction">Öffne %1$s und gib diesen Code ein:</string>
+    <string name="profile_trakt_copy_open">Code kopieren &amp; im Browser öffnen</string>
+    <string name="profile_group_network">Netzwerk &amp; DNS</string>
+    <string name="profile_dns_subtitle">Verschlüsseltes DNS (DoH) für Suche und Videoplayer</string>
     <string name="profile_tmdb_title">TMDB API Read Access Token</string>
     <string name="profile_tmdb_configured">Hinterlegt (verschlüsselt)</string>
     <string name="profile_tmdb_dev_default">Entwicklungs-Standard aktiv</string>

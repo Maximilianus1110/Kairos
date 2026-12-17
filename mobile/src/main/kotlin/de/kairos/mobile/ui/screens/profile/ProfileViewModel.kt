@@ -56,6 +56,7 @@ class ProfileViewModel(
     fun setAutoPlayNext(enabled: Boolean) = container.preferences.setAutoPlayNext(enabled)
     fun setNightMode(enabled: Boolean) = container.preferences.setNightMode(enabled)
     fun setSourceSelectionMode(mode: SourceSelectionMode) = container.preferences.setSourceSelectionMode(mode)
+    fun setDnsMode(mode: de.kairos.tv.KairosDnsMode) = container.preferences.setDnsMode(mode)
     fun toggleProvider(providerId: String, enabled: Boolean) = container.preferences.toggleProvider(providerId, enabled)
 
     fun saveTmdbToken(rawToken: String, onSuccess: () -> Unit = {}) {
@@ -102,12 +103,12 @@ class ProfileViewModel(
         }
     }
 
-    fun startTraktConnect(clientId: String) {
+    fun startTraktConnect(clientId: String, clientSecret: String = "") {
         traktJob?.cancel()
         traktJob = viewModelScope.launch {
             _uiState.update { it.copy(traktBusy = true, traktMessage = null, traktDeviceCode = null) }
             try {
-                val code = container.sync.beginTrakt(clientId)
+                val code = container.sync.beginTrakt(clientId, clientSecret)
                 _uiState.update { it.copy(traktDeviceCode = code) }
                 container.sync.connectTrakt(clientId, code)
                 container.sync.refreshTrakt()

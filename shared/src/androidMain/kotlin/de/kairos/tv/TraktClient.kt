@@ -13,61 +13,106 @@ import java.util.TimeZone
 private const val TRAKT_API = "https://api.trakt.tv"
 private const val TRAKT_AUTH = "https://auth.trakt.tv"
 
-internal class TraktHttpError(val status: Int) : IOException(when (status) {
-    400 -> "Trakt hat die Anfrage abgelehnt."
-    401, 403 -> "Trakt-Zugriff abgelaufen. Bitte erneut verbinden."
-    404 -> "Trakt-Eintrag nicht gefunden."
-    409, 410 -> "Der Trakt-Code ist abgelaufen. Bitte neu anfordern."
-    418 -> "Die Trakt-Verbindung wurde abgelehnt."
-    429 -> "Trakt begrenzt die Anfragen. Bitte später erneut versuchen."
-    else -> "Trakt-Anfrage fehlgeschlagen (HTTP $status)."
-})
+internal class TraktHttpError(val status: Int, detail: String? = null) : IOException(
+    buildString {
+        append(
+            when (status) {
+                400 -> "Trakt hat die Anfrage abgelehnt."
+                401, 403 -> "Trakt-Zugriff abgelehnt (Client-ID / Client-Secret prüfen oder erneut verbinden)."
+                404 -> "Trakt-Eintrag nicht gefunden."
+                409, 410 -> "Der Trakt-Code ist abgelaufen. Bitte neu anfordern."
+                418 -> "Die Trakt-Verbindung wurde abgelehnt."
+                429 -> "Trakt begrenzt die Anfragen. Bitte später erneut versuchen."
+                else -> "Trakt-Anfrage fehlgeschlagen (HTTP $status)."
+            }
+        )
+        if (!detail.isNullOrBlank()) append(" ($detail)")
+    }
+)
 
 internal class TraktClient {
-    fun begin(publicId: String): TraktDeviceCode {
+    fun begin(publicId: String, secret: String = ""): TraktDeviceCode {
         val clientId = publicId.trim()
-        require(clientId.matches(Regex("[A-Za-z0-9_-]{16,128}"))) { "Eine gültige öffentliche Trakt Client-ID eingeben." }
+        val clientSecret = secret.trim()
+        require(clientId.matches(Regex("[A-Za-z0-9_-]{16,128}"))) {
+            "Eine gültige Trakt Client-ID eingeben."
+        }
         val data = request("/oauth/device/code", clientId, JSONObject().put("client_id", clientId))
         val response = JSONObject(data.json())
         val verification = URL(response.getString("verification_url"))
-        check(verification.protocol == "https" && verification.userInfo == null &&
-            (verification.port == -1 || verification.port == 443) &&
-            verification.host in setOf("trakt.tv", "app.trakt.tv", "auth.trakt.tv", "www.trakt.tv")) {
+        check(
+            verification.protocol == "https" && verification.userInfo == null &&
+                (verification.port == -1 || verification.port == 443) &&
+                verification.host in setOf("trakt.tv", "app.trakt.tv", "auth.trakt.tv", "www.trakt.tv")
+        ) {
             "Trakt hat eine ungültige Aktivierungsadresse geliefert."
         }
         return TraktDeviceCode(
-            response.getString("device_code"), response.getString("user_code"), verification.toString(),
-            System.currentTimeMillis() + response.getLong("expires_in").coerceIn(1, 1800) * 1000,
-            response.getLong("interval").coerceIn(1, 120) * 1000, clientId
+            deviceCode = response.getString("device_code"),
+            userCode = response.getString("user_code"),
+            verificationUrl = verification.toString(),
+            expiresAtMs = System.currentTimeMillis() + response.getLong("expires_in").coerceIn(1, 1800) * 1000,
+            intervalMs = response.getLong("interval").coerceIn(1, 120) * 1000,
+            clientId = clientId,
+            clientSecret = clientSecret
         )
     }
 
     suspend fun connect(clientId: String, code: TraktDeviceCode): TraktCredentials {
-        require(clientId.trim() == code.clientId) { "Die Client-ID wurde geändert. Bitte einen neuen Code anfordern." }
+        require(clientId.trim() == code.clientId) {
+            "Die Client-ID wurde geändert. Bitte einen neuen Code anfordern."
+        }
         var interval = code.intervalMs
-        val payload = JSONObject().put("client_id", code.clientId).put("code", code.deviceCode)
+        val payload = JSONObject()
+            .put("client_id", code.clientId)
+            .put("code", code.deviceCode)
+            .apply {
+                if (code.clientSecret.isNotBlank()) put("client_secret", code.clientSecret)
+            }
         while (System.currentTimeMillis() < code.expiresAtMs) {
             delay(interval.coerceAtMost((code.expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0)))
             if (System.currentTimeMillis() >= code.expiresAtMs) break
             val result = request("/oauth/device/token", code.clientId, payload)
             when (result.code) {
-                200, 201 -> return parseToken(code.clientId, JSONObject(result.body))
-                400 -> Unit
+                200, 201 -> return parseToken(code.clientId, code.clientSecret, JSONObject(result.body))
+                400 -> {
+                    val err = result.oauthError()
+                    if (err == "slow_down") {
+                        interval = (interval + 5_000).coerceAtMost(120_000)
+                    } else if (err != null && err != "authorization_pending") {
+                        throw TraktHttpError(result.code, result.errorDetail())
+                    }
+                }
                 429 -> interval = maxOf(interval + 5_000, result.retryAfterMs ?: 0).coerceAtMost(120_000)
-                else -> throw TraktHttpError(result.code)
+                else -> throw TraktHttpError(result.code, result.errorDetail())
             }
         }
         throw TraktHttpError(410)
     }
 
     fun renew(credentials: TraktCredentials): TraktCredentials {
-        val body = JSONObject().put("client_id", credentials.clientId).put("refresh_token", credentials.refreshToken)
-            .put("grant_type", "refresh_token").put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob")
-        return parseToken(credentials.clientId, JSONObject(request("/oauth/token", credentials.clientId, body).json()))
+        val body = JSONObject()
+            .put("client_id", credentials.clientId)
+            .put("refresh_token", credentials.refreshToken)
+            .put("grant_type", "refresh_token")
+            .put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob")
+            .apply {
+                if (credentials.clientSecret.isNotBlank()) put("client_secret", credentials.clientSecret)
+            }
+        return parseToken(
+            credentials.clientId,
+            credentials.clientSecret,
+            JSONObject(request("/oauth/token", credentials.clientId, body).json())
+        )
     }
 
     fun revoke(credentials: TraktCredentials) {
-        val body = JSONObject().put("client_id", credentials.clientId).put("token", credentials.accessToken)
+        val body = JSONObject()
+            .put("client_id", credentials.clientId)
+            .put("token", credentials.accessToken)
+            .apply {
+                if (credentials.clientSecret.isNotBlank()) put("client_secret", credentials.clientSecret)
+            }
         request("/oauth/revoke", credentials.clientId, body).json()
     }
 
@@ -250,17 +295,34 @@ internal class TraktClient {
     private fun call(credentials: TraktCredentials, path: String, body: JSONObject? = null): String =
         request(path, credentials.clientId, body, credentials.accessToken).json()
 
-    private fun parseToken(clientId: String, data: JSONObject): TraktCredentials {
+    private fun parseToken(clientId: String, clientSecret: String, data: JSONObject): TraktCredentials {
         val created = data.optLong("created_at", System.currentTimeMillis() / 1000)
-        return TraktCredentials(clientId, data.getString("access_token"), data.getString("refresh_token"),
-            (created + data.getLong("expires_in")) * 1000)
+        return TraktCredentials(
+            clientId = clientId,
+            accessToken = data.getString("access_token"),
+            refreshToken = data.getString("refresh_token"),
+            expiresAtMs = (created + data.getLong("expires_in")) * 1000,
+            clientSecret = clientSecret
+        )
     }
 
     private data class Response(val code: Int, val body: String, val pageCount: Int?, val retryAfterMs: Long?) {
         fun json(): String {
-            if (code !in 200..299) throw TraktHttpError(code)
+            if (code !in 200..299) throw TraktHttpError(code, errorDetail())
             return body
         }
+
+        fun oauthError(): String? = runCatching {
+            if (body.isBlank()) null else JSONObject(body).optString("error").takeIf(String::isNotBlank)
+        }.getOrNull()
+
+        fun errorDetail(): String? = runCatching {
+            if (body.isBlank()) return@runCatching null
+            val obj = JSONObject(body)
+            val desc = obj.optString("error_description").takeIf(String::isNotBlank)
+            val err = obj.optString("error").takeIf(String::isNotBlank)
+            desc ?: err
+        }.getOrNull()
     }
 
     private fun request(path: String, clientId: String, body: JSONObject? = null, token: String? = null): Response {
@@ -273,7 +335,7 @@ internal class TraktClient {
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("trakt-api-version", "2")
             connection.setRequestProperty("trakt-api-key", clientId)
-            connection.setRequestProperty("User-Agent", "Kairos")
+            connection.setRequestProperty("User-Agent", "Kairos/0.1.2 (Android)")
             if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
                 connection.requestMethod = "POST"
@@ -282,21 +344,24 @@ internal class TraktClient {
                 connection.outputStream.use { it.write(body.toString().encodeToByteArray()) }
             }
             val code = connection.responseCode
-            val text = if (code in 200..299) {
-                connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                    val buffer = CharArray(4096)
-                    buildString {
-                        while (true) {
-                            val count = reader.read(buffer)
-                            if (count < 0) break
-                            if (length + count > 4_000_000) throw IOException("Die Trakt-Antwort ist zu groß.")
-                            append(buffer, 0, count)
-                        }
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                val buffer = CharArray(4096)
+                buildString {
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        if (length + count > 4_000_000) throw IOException("Die Trakt-Antwort ist zu groß.")
+                        append(buffer, 0, count)
                     }
                 }
-            } else ""
-            return Response(code, text, connection.getHeaderField("X-Pagination-Page-Count")?.toIntOrNull(),
-                connection.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1, 120)?.times(1000))
+            }.orEmpty()
+            return Response(
+                code = code,
+                body = text,
+                pageCount = connection.getHeaderField("X-Pagination-Page-Count")?.toIntOrNull(),
+                retryAfterMs = connection.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1, 120)?.times(1000)
+            )
         } finally {
             connection.disconnect()
         }

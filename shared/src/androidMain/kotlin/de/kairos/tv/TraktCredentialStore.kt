@@ -7,7 +7,8 @@ internal data class TraktCredentials(
     val clientId: String,
     val accessToken: String,
     val refreshToken: String,
-    val expiresAtMs: Long
+    val expiresAtMs: Long,
+    val clientSecret: String = ""
 ) {
     override fun toString(): String = "TraktCredentials(expiresAtMs=$expiresAtMs)"
 }
@@ -19,15 +20,22 @@ internal class TraktCredentialStore(context: Context) {
         val raw = encrypted.read() ?: return null
         val value = JSONObject(raw)
         return TraktCredentials(
-            value.getString("client_id"), value.getString("access_token"),
-            value.getString("refresh_token"), value.getLong("expires")
+            clientId = value.getString("client_id"),
+            accessToken = value.getString("access_token"),
+            refreshToken = value.getString("refresh_token"),
+            expiresAtMs = value.getLong("expires"),
+            clientSecret = value.optString("client_secret", "")
         )
     }
 
     fun write(credentials: TraktCredentials) = encrypted.save(
-        JSONObject().put("client_id", credentials.clientId)
-            .put("access_token", credentials.accessToken).put("refresh_token", credentials.refreshToken)
-            .put("expires", credentials.expiresAtMs).toString()
+        JSONObject()
+            .put("client_id", credentials.clientId)
+            .put("client_secret", credentials.clientSecret)
+            .put("access_token", credentials.accessToken)
+            .put("refresh_token", credentials.refreshToken)
+            .put("expires", credentials.expiresAtMs)
+            .toString()
     )
 
     fun clear() = encrypted.clear()

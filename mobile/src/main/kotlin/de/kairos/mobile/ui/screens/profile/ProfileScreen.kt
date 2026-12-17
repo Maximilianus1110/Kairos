@@ -1,5 +1,11 @@
 package de.kairos.mobile.ui.screens.profile
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,10 +15,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -20,7 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
@@ -40,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -56,10 +64,11 @@ import de.kairos.mobile.ui.theme.KairosShapes
 import de.kairos.mobile.ui.theme.KairosSpacing
 import de.kairos.mobile.ui.theme.KairosTextStyles
 import de.kairos.shared.model.SourceSelectionMode
+import de.kairos.tv.KairosDnsMode
 
 /**
  * Profil & Einstellungen gemäß DESIGN.md Abschnitt 7.6:
- * Klare Einstellungsgruppen (keine Posteroptik für Formulare).
+ * Klare Einstellungsgruppen (Wiedergabe, Netzwerk & DNS, Synchronisation & Katalog, xStream-Anbieter, App-Infos).
  */
 @Composable
 fun ProfileScreen(
@@ -69,10 +78,12 @@ fun ProfileScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var showTmdbDialog by remember { mutableStateOf(false) }
     var showTraktDialog by remember { mutableStateOf(false) }
     var tmdbInput by remember { mutableStateOf("") }
     var traktClientIdInput by remember { mutableStateOf("") }
+    var traktClientSecretInput by remember { mutableStateOf("") }
 
     val enabledCount = state.providers.count { it.id !in state.settings.disabledProviderIds }
 
@@ -176,6 +187,65 @@ fun ProfileScreen(
             }
         }
 
+        // Gruppe: Netzwerk & DNS (DNS-over-HTTPS)
+        item(key = "group_network") {
+            SettingsGroup(
+                title = stringResource(R.string.profile_group_network),
+                subtitle = state.settings.dnsMode.label
+            ) {
+                Text(
+                    text = stringResource(R.string.profile_dns_subtitle),
+                    style = KairosTextStyles.Metadata,
+                    color = KairosColors.TextSecondary,
+                    modifier = Modifier.padding(
+                        start = KairosSpacing.Md,
+                        end = KairosSpacing.Md,
+                        top = KairosSpacing.Sm,
+                        bottom = KairosSpacing.Xs
+                    )
+                )
+                KairosDnsMode.entries.forEachIndexed { index, mode ->
+                    val selected = state.settings.dnsMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.setDnsMode(mode) }
+                            .padding(horizontal = KairosSpacing.Md, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Dns,
+                                contentDescription = null,
+                                tint = if (selected) KairosColors.PrimaryLight else KairosColors.TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = mode.label,
+                                style = KairosTextStyles.CardTitle,
+                                color = if (selected) KairosColors.PrimaryLight else KairosColors.TextPrimary
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = KairosColors.PrimaryLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    if (index < KairosDnsMode.entries.lastIndex) {
+                        GroupDivider()
+                    }
+                }
+            }
+        }
+
         // Gruppe: Synchronisation & Katalog
         item(key = "group_sync") {
             SettingsGroup(title = stringResource(R.string.profile_group_sync)) {
@@ -220,7 +290,7 @@ fun ProfileScreen(
                                 .background(KairosColors.SurfaceElevated)
                                 .border(1.dp, KairosColors.Primary, KairosShapes.Button)
                                 .padding(KairosSpacing.Sm),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
                         ) {
                             Text(
                                 text = stringResource(R.string.profile_trakt_code_instruction, code.verificationUrl),
@@ -231,6 +301,19 @@ fun ProfileScreen(
                                 text = code.userCode,
                                 style = KairosTextStyles.ScreenTitle,
                                 color = KairosColors.PrimaryLight
+                            )
+                            KairosPrimaryButton(
+                                text = stringResource(R.string.profile_trakt_copy_open),
+                                icon = Icons.Outlined.OpenInBrowser,
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Trakt Code", code.userCode))
+                                    Toast.makeText(context, "Code kopiert: ${code.userCode}", Toast.LENGTH_SHORT).show()
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.verificationUrl)))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
                             )
                             TextButton(onClick = viewModel::cancelTraktConnect) {
                                 Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
@@ -266,7 +349,7 @@ fun ProfileScreen(
                         Text(
                             text = msg,
                             style = KairosTextStyles.Metadata,
-                            color = KairosColors.PrimaryLight
+                            color = if ("erfolgreich" in msg.lowercase()) KairosColors.Success else KairosColors.Warning
                         )
                     }
                 }
@@ -429,7 +512,7 @@ fun ProfileScreen(
         )
     }
 
-    // Trakt-Client-ID-Dialog
+    // Trakt-Zugangsdaten-Dialog (Client-ID + Client-Secret)
     if (showTraktDialog) {
         AlertDialog(
             onDismissRequest = { showTraktDialog = false },
@@ -442,19 +525,40 @@ fun ProfileScreen(
                 )
             },
             text = {
-                OutlinedTextField(
-                    value = traktClientIdInput,
-                    onValueChange = { traktClientIdInput = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.profile_trakt_client_id_hint), color = KairosColors.TextMuted) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = KairosColors.Primary,
-                        unfocusedBorderColor = KairosColors.Border,
-                        focusedTextColor = KairosColors.TextPrimary,
-                        unfocusedTextColor = KairosColors.TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)) {
+                    Text(
+                        text = stringResource(R.string.profile_trakt_credentials_hint),
+                        style = KairosTextStyles.Metadata,
+                        color = KairosColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = traktClientIdInput,
+                        onValueChange = { traktClientIdInput = it },
+                        singleLine = true,
+                        placeholder = { Text(stringResource(R.string.profile_trakt_client_id_hint), color = KairosColors.TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = KairosColors.Primary,
+                            unfocusedBorderColor = KairosColors.Border,
+                            focusedTextColor = KairosColors.TextPrimary,
+                            unfocusedTextColor = KairosColors.TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = traktClientSecretInput,
+                        onValueChange = { traktClientSecretInput = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        placeholder = { Text(stringResource(R.string.profile_trakt_client_secret_hint), color = KairosColors.TextMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = KairosColors.Primary,
+                            unfocusedBorderColor = KairosColors.Border,
+                            focusedTextColor = KairosColors.TextPrimary,
+                            unfocusedTextColor = KairosColors.TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
                 KairosPrimaryButton(
@@ -462,7 +566,7 @@ fun ProfileScreen(
                     enabled = traktClientIdInput.isNotBlank(),
                     onClick = {
                         showTraktDialog = false
-                        viewModel.startTraktConnect(traktClientIdInput.trim())
+                        viewModel.startTraktConnect(traktClientIdInput.trim(), traktClientSecretInput.trim())
                     }
                 )
             },
