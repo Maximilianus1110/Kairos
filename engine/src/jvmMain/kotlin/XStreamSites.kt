@@ -76,7 +76,12 @@ internal class HtmlStreamProvider(
         return SiteItem(path, title, year, kind, artwork)
     }
 
-    override suspend fun episodes(id: MediaId): List<Episode> = supervisorScope {
+    override suspend fun episodes(id: MediaId): List<Episode> = loadEpisodes(id, targetSeason = null)
+
+    override suspend fun episodesForSeason(id: MediaId, season: Int): List<Episode> =
+        loadEpisodes(id, targetSeason = season)
+
+    private suspend fun loadEpisodes(id: MediaId, targetSeason: Int?): List<Episode> = supervisorScope {
         val url = page(id) ?: return@supervisorScope emptyList()
         val show = fetch(url, site.base).document()
         if (site.id == "filmpalast") {
@@ -86,6 +91,7 @@ internal class HtmlStreamProvider(
                 val path = sitePath(anchor.baseUri(), anchor.attr("href")) ?: return@mapNotNull null
                 val match = pattern.matchEntire(path) ?: return@mapNotNull null
                 val season = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                if (targetSeason != null && season != targetSeason) return@mapNotNull null
                 val episode = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
                 Episode(MediaId(this@HtmlStreamProvider.id, path), id, season, episode, "Folge $episode")
             }.distinctBy { it.season to it.number }.sortedWith(compareBy(Episode::season, Episode::number))
@@ -96,6 +102,7 @@ internal class HtmlStreamProvider(
                 val data = catalogEmbedData(fetch(embed, url))?.obj("tv") ?: return@supervisorScope emptyList()
                 return@supervisorScope data.objects("seasons").flatMap { season ->
                     val seasonNumber = season.firstText("season_number").toIntOrNull() ?: return@flatMap emptyList()
+                    if (targetSeason != null && seasonNumber != targetSeason) return@flatMap emptyList()
                     season.objects("episodes").mapNotNull { episode ->
                         val number = episode.firstText("episode_number").toIntOrNull() ?: return@mapNotNull null
                         if (extractEmbeds(episode, embed).isEmpty()) return@mapNotNull null
@@ -105,14 +112,25 @@ internal class HtmlStreamProvider(
                 }.sortedWith(compareBy(Episode::season, Episode::number))
             }
         }
-        val seasons = show.select("a[href], option[value]").mapNotNull { element ->
+        val seasonEntries = show.select("a[href], option[value]").mapNotNull { element ->
             val raw = element.attr("href").ifBlank { element.attr("value") }
             val path = sitePath(element.baseUri(), raw) ?: return@mapNotNull null
             val prefix = id.value.trimEnd('/') + "/"
             if (!path.startsWith(prefix)) return@mapNotNull null
             val suffix = path.removePrefix(prefix.dropLast(1))
-            seasonPath.takeIf { it.matches(suffix) }?.let { site.base + path }
-        }.distinct().filter { it != url }.take(24)
+            val match = seasonPath.matchEntire(suffix) ?: return@mapNotNull null
+            val seasonNum = match.groupValues[1].toIntOrNull()
+            seasonNum to (site.base + path)
+        }.distinctBy { it.second }.filter { it.second != url }
+
+        val seasons = if (targetSeason != null) {
+            seasonEntries.filter { it.first == targetSeason }.map { it.second }.ifEmpty {
+                listOf("${site.base}${id.value.trimEnd('/')}/staffel-$targetSeason")
+            }
+        } else {
+            seasonEntries.map { it.second }.take(24)
+        }
+
         val pages = listOf(show) + seasons.chunked(5).flatMap { batch ->
             batch.map { address -> async {
                 try { fetch(address, url).document() }
@@ -127,6 +145,7 @@ internal class HtmlStreamProvider(
             val suffix = path.removePrefix(prefix.dropLast(1))
             val numbers = episodePath.matchEntire(suffix) ?: return@mapNotNull null
             val season = numbers.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+            if (targetSeason != null && season != targetSeason) return@mapNotNull null
             val episode = numbers.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
             val title = anchor.attr("title").ifBlank { anchor.text().trim() }.takeUnless {
                 it.isBlank() || it.all(Char::isDigit)
@@ -184,15 +203,27 @@ internal class HtmlStreamProvider(
 
     private companion object {
         val yearPattern = Regex("""(?<!\d)(?:19[0-9]{2}|20[0-9]{2})(?!\d)""")
-        val seasonPath = Regex("""/(?:staffel-|season-)?\d+/?""")
+        val seasonPath = Regex("""/(?:staffel-|season-)?(\d+)/?""")
         val episodePath = Regex("""/(?:staffel-|season-)?(\d+)/(?:episode-|folge-)?(\d+)/?""")
     }
 }
 
+private val titleStopWords = setOf("der", "die", "das", "the", "a", "an", "ein", "eine", "und", "and", "of", "von", "teil", "part")
+
 internal fun titleContains(title: String, query: String): Boolean {
-    fun normalize(input: String) = input.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+    fun normalize(input: String) = input.lowercase()
+        .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+        .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+        .trim()
     val normalized = normalize(title)
-    return normalize(query).split(' ').filter(String::isNotEmpty).all { it in normalized }
+    if (normalized.isBlank()) return false
+    val rawTokens = normalize(query).split(' ').filter(String::isNotEmpty)
+    if (rawTokens.isEmpty()) return false
+    val significant = rawTokens.filter { it !in titleStopWords }.ifEmpty { rawTokens }
+    if (significant.all { it in normalized }) return true
+    // Toleranter Fallback bei längeren Titeln mit Untertitel (z. B. „Dune: Teil 2“ vs. „Dune 2“)
+    val hits = significant.count { it in normalized }
+    return significant.size >= 3 && hits * 2 >= significant.size && significant.first() in normalized
 }
 
 private fun Document.embedAttributes(selector: String, vararg attrs: String): List<Embed> = select(selector)

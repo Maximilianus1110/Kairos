@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,12 +20,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,13 +49,15 @@ import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.mobile.ui.theme.KairosShapes
 import de.kairos.mobile.ui.theme.KairosSpacing
 import de.kairos.mobile.ui.theme.KairosTextStyles
+import de.kairos.shared.model.ProviderCheckOutcome
+import de.kairos.shared.model.ProviderCheckResult
 import de.kairos.shared.model.ResolvedMediaSource
 import de.kairos.shared.model.SourceResolutionUpdate
 
 /**
  * Quellenwahl-Bottom-Sheet gemäß DESIGN.md Abschnitt 7.7:
  * Titel & Poster als kompakter Kontext, Liste tatsächlich aufgelöster xStream-Quellen
- * mit Anbietername, Hoster, Sprache, Format und Empfohlen-Hervorhebung (keine erfundenen Qualitätsangaben).
+ * sowie ein transparenter Anbieter-Status zur schnellen Fehlerdiagnose.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +68,9 @@ fun SourcePickerSheet(
     onSelectSource: (ResolvedMediaSource) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var statusExpanded by remember { mutableStateOf(false) }
+    val showStatusDetails = statusExpanded || (!update.isLoading && update.sources.isEmpty())
+
     KairosBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -147,36 +157,38 @@ fun SourcePickerSheet(
                 )
             }
 
-            if (!update.isLoading && update.sources.isEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(KairosShapes.Card)
-                        .background(KairosColors.Surface)
-                        .padding(KairosSpacing.Md),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = KairosColors.TextMuted,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.sources_empty),
-                        style = KairosTextStyles.Body,
-                        color = KairosColors.TextSecondary
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp),
-                    contentPadding = PaddingValues(vertical = KairosSpacing.Xxs),
-                    verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
-                ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                contentPadding = PaddingValues(vertical = KairosSpacing.Xxs),
+                verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+            ) {
+                if (!update.isLoading && update.sources.isEmpty()) {
+                    item(key = "empty_notice") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(KairosShapes.Card)
+                                .background(KairosColors.Surface)
+                                .padding(KairosSpacing.Md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudOff,
+                                contentDescription = null,
+                                tint = KairosColors.TextMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.sources_empty),
+                                style = KairosTextStyles.Body,
+                                color = KairosColors.TextSecondary
+                            )
+                        }
+                    }
+                } else {
                     items(update.sources, key = { it.id }) { source ->
                         SourceRowItem(
                             source = source,
@@ -184,8 +196,86 @@ fun SourcePickerSheet(
                         )
                     }
                 }
+
+                // Transparenter Anbieter-Status (zeigt z. B. Treffer, DNS-Sperre, HTTP 403, Hoster-Status)
+                if (update.providerResults.isNotEmpty()) {
+                    item(key = "provider_status_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = KairosSpacing.Xs)
+                                .clip(KairosShapes.Button)
+                                .clickable { statusExpanded = !statusExpanded }
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.sources_provider_status_header,
+                                    update.providerResults.size,
+                                    update.totalProviders
+                                ),
+                                style = KairosTextStyles.Metadata.copy(fontWeight = FontWeight.SemiBold),
+                                color = KairosColors.TextMuted
+                            )
+                            Icon(
+                                imageVector = if (showStatusDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = null,
+                                tint = KairosColors.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (showStatusDetails) {
+                        items(update.providerResults, key = { "status_${it.providerId}" }) { result ->
+                            ProviderStatusRow(result = result)
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ProviderStatusRow(result: ProviderCheckResult) {
+    val (statusText, statusColor) = when (result.outcome) {
+        ProviderCheckOutcome.FOUND ->
+            "${result.streamCount} Quellen" to KairosColors.Success
+        ProviderCheckOutcome.MATCH_NO_STREAMS ->
+            (result.detail ?: "Treffer, Hoster nicht auflösbar") to KairosColors.Warning
+        ProviderCheckOutcome.NO_MATCH ->
+            (result.detail ?: "Kein Treffer") to KairosColors.TextMuted
+        ProviderCheckOutcome.UNREACHABLE ->
+            (result.detail ?: "Nicht erreichbar") to KairosColors.Error
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(KairosShapes.Button)
+            .background(KairosColors.Surface.copy(alpha = 0.72f))
+            .padding(horizontal = KairosSpacing.Sm, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = result.providerName,
+            style = KairosTextStyles.Metadata.copy(fontWeight = FontWeight.Medium),
+            color = KairosColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = statusText,
+            style = KairosTextStyles.Navigation,
+            color = statusColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

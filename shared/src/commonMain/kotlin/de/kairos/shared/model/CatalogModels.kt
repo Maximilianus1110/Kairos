@@ -220,6 +220,21 @@ data class ResolvedMediaSource(
     )
 }
 
+enum class ProviderCheckOutcome {
+    FOUND,
+    NO_MATCH,
+    MATCH_NO_STREAMS,
+    UNREACHABLE
+}
+
+data class ProviderCheckResult(
+    val providerId: String,
+    val providerName: String,
+    val outcome: ProviderCheckOutcome,
+    val streamCount: Int = 0,
+    val detail: String? = null
+)
+
 /**
  * Fortschritts-Update während der parallelen Quellen-Auflösung.
  */
@@ -228,5 +243,6 @@ data class SourceResolutionUpdate(
     val isLoading: Boolean,
     val checkedProviders: Int,
     val totalProviders: Int,
-    val failedProviders: List<String> = emptyList()
+    val failedProviders: List<String> = emptyList(),
+    val providerResults: List<ProviderCheckResult> = emptyList()
 )

@@ -291,7 +291,10 @@ class DetailsViewModel(
                     _uiState.update {
                         it.copy(
                             isQuickResolving = false,
-                            resolutionNotice = "Keine abspielbare Quelle bei den aktiven Anbietern gefunden."
+                            resolutionNotice = "Keine abspielbare Quelle bei den aktiven Anbietern gefunden.",
+                            sourceSheetTargetTitle = details.title,
+                            sourceSheetEpisode = null,
+                            sourceUpdate = update
                         )
                     }
                 }
@@ -329,10 +332,14 @@ class DetailsViewModel(
                 } else if (startedSessionId != null && update.sources.isNotEmpty()) {
                     container.updatePlaybackSources(startedSessionId!!, update.sources)
                 } else if (!update.isLoading && startedSessionId == null) {
+                    val label = "${details.title} · S${episode.seasonNumber.toString().padStart(2, '0')}E${episode.episodeNumber.toString().padStart(2, '0')}"
                     _uiState.update {
                         it.copy(
                             isQuickResolving = false,
-                            resolutionNotice = "Keine abspielbare Quelle für diese Episode gefunden."
+                            resolutionNotice = "Keine abspielbare Quelle für diese Episode gefunden.",
+                            sourceSheetTargetTitle = label,
+                            sourceSheetEpisode = episode,
+                            sourceUpdate = update
                         )
                     }
                 }

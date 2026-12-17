@@ -62,6 +62,8 @@ interface StreamProvider {
     suspend fun search(query: String): List<Movie>
     suspend fun searchSeries(query: String): List<Series> = emptyList()
     suspend fun episodes(id: MediaId): List<Episode> = emptyList()
+    /** Lädt gezielt nur eine Staffel, sofern der Anbieter Staffelseiten getrennt abruft. */
+    suspend fun episodesForSeason(id: MediaId, season: Int): List<Episode> = episodes(id)
     suspend fun resolve(id: MediaId): String?
     suspend fun streams(id: MediaId): List<ResolvedStream> =
         resolve(id)?.let { listOf(ResolvedStream(it, name)) }.orEmpty()

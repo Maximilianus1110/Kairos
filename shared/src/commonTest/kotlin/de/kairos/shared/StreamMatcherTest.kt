@@ -83,6 +83,22 @@ class StreamMatcherTest {
     }
 
     @Test
+    fun matchesArticlesNumeralsAndSubtitles() {
+        val candidates = listOf(
+            Movie(MediaId("p1", "/1"), "Dune 2", "2024"),
+            Movie(MediaId("p2", "/2"), "Dark Knight", "2008"),
+            Movie(MediaId("p3", "/3"), "Dune", "1984")
+        )
+        val dune = StreamMatcher.matchMovies("Dune: Part Two", "Dune: Part Two", "2024", null, candidates)
+        assertEquals(1, dune.size)
+        assertEquals("/1", dune.first().id.value)
+
+        val batman = StreamMatcher.matchMovies("The Dark Knight", "The Dark Knight", "2008", null, candidates)
+        assertEquals(1, batman.size)
+        assertEquals("/2", batman.first().id.value)
+    }
+
+    @Test
     fun formatsDurationsAndEpisodeCodes() {
         assertEquals("05:09", PlayerFormatters.formatDurationMs(309_000L))
         assertEquals("1:02:05", PlayerFormatters.formatDurationMs(3_725_000L))

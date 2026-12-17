@@ -58,6 +58,7 @@ private suspend fun requestSite(
         connection.connectTimeout = 6_000
         connection.readTimeout = 7_000
         connection.setRequestProperty("User-Agent", PLAYER_AGENT)
+        connection.setRequestProperty("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
         if (referer != null) connection.setRequestProperty("Referer", referer)
         cookies?.get(uri, emptyMap())?.forEach { (key, values) ->
             values.forEach { connection.addRequestProperty(key, it) }
@@ -81,7 +82,9 @@ private suspend fun requestSite(
             } else {
                 check(status in 200..299) { "HTTP $status" }
                 val type = connection.contentType.orEmpty().substringBefore(';').lowercase()
-                if (type.startsWith("video/")) return@runInterruptible SiteResponse(address, "", type)
+                if (type.startsWith("video/") || "mpegurl" in type || "dash+xml" in type) {
+                    return@runInterruptible SiteResponse(address, "", type)
+                }
                 val bytes = connection.inputStream.use { input ->
                     val output = ByteArrayOutputStream()
                     val buffer = ByteArray(16_384)
@@ -102,12 +105,14 @@ private suspend fun requestSite(
     error("Too many redirects")
 }
 
+private val allowedHttpsPorts = setOf(-1, 443, 2053, 2083, 2087, 2096, 4443, 8443)
+
 internal fun webAddress(base: String, raw: String): String? {
     val value = raw.trim().replace("&amp;", "&").replace("\\/", "/").replace(" ", "%20")
     if (value.isBlank()) return null
     val uri = runCatching { URI(base).resolve(value) }.getOrNull() ?: return null
     val host = uri.host?.lowercase() ?: return null
-    if (uri.scheme != "https" || uri.userInfo != null || uri.port !in setOf(-1, 443) ||
+    if (uri.scheme != "https" || uri.userInfo != null || uri.port !in allowedHttpsPorts ||
         '.' !in host || host.endsWith(".") || host.endsWith(".local") || host.endsWith(".localhost") ||
         host.all { it.isDigit() || it == '.' }) return null
     return uri.toASCIIString()
@@ -124,7 +129,7 @@ internal class WebPlayer(
         candidates.chunked(5).flatMap { batch ->
             batch.map { embed -> async {
                 try {
-                    resolve(embed, 0)
+                    kotlinx.coroutines.withTimeoutOrNull(8_500L) { resolve(embed, 0) }.orEmpty()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -142,7 +147,14 @@ internal class WebPlayer(
         if (streamix != null) return listOf(streamix)
         val response = fetch(url, embed.referer)
         if (isPlaceholder(response.url)) return emptyList()
-        if (response.type.startsWith("video/")) return listOf(link(response.url, embed.label, embed.referer))
+        if (response.type.startsWith("video/") || "mpegurl" in response.type || "dash+xml" in response.type) {
+            val mime = when {
+                "mpegurl" in response.type -> "application/x-mpegURL"
+                "dash+xml" in response.type -> "application/dash+xml"
+                else -> response.type
+            }
+            return listOf(link(response.url, embed.label, embed.referer, mime))
+        }
         if (response.body.trimStart().startsWith("#EXTM3U")) {
             return listOf(link(response.url, embed.label, embed.referer, "application/x-mpegURL"))
         }
@@ -262,12 +274,17 @@ internal class WebPlayer(
         return placeholderHosts.any { host == it || host.endsWith(".$it") }
     }
 
-    private fun format(address: String): String? = when (URI(address).path.lowercase().substringAfterLast('.')) {
-        "m3u8" -> "application/x-mpegURL"
-        "mpd" -> "application/dash+xml"
-        "mp4" -> "video/mp4"
-        "webm" -> "video/webm"
-        else -> null
+    private fun format(address: String): String? {
+        val uri = URI(address)
+        val path = uri.path.lowercase()
+        val full = address.lowercase()
+        return when {
+            path.endsWith(".m3u8") || ".m3u8" in full -> "application/x-mpegURL"
+            path.endsWith(".mpd") || ".mpd" in full -> "application/dash+xml"
+            path.endsWith(".mp4") -> "video/mp4"
+            path.endsWith(".webm") -> "video/webm"
+            else -> null
+        }
     }
 
     private companion object {

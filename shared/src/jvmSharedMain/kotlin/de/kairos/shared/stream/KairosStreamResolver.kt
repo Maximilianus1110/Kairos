@@ -1,5 +1,7 @@
 package de.kairos.shared.stream
 
+import de.kairos.shared.model.ProviderCheckOutcome
+import de.kairos.shared.model.ProviderCheckResult
 import de.kairos.shared.model.ResolvedMediaSource
 import de.kairos.shared.model.SourceResolutionUpdate
 import de.kairos.tv.ProviderDescriptor
@@ -7,6 +9,7 @@ import de.kairos.tv.StreamProvider
 import de.kairos.tv.localProviders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
@@ -16,11 +19,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 /**
- * Orchestriert alle clientseitigen xStream-Provider parallel und liefert aufgelöste Hoster-Quellen
- * schrittweise als Flow zurück (für Live-Quellenliste im Bottom-Sheet und schnellen Direktstart).
+ * Orchestriert alle clientseitigen xStream-Provider parallel, nutzt getrennte Such-/Resolve-Timeouts,
+ * liefert aufgelöste Hoster-Quellen sofort live und protokolliert ehrliche Status-Diagnosen je Anbieter.
  */
 class KairosStreamResolver(
     private val providers: List<StreamProvider> = localProviders()
@@ -29,8 +34,8 @@ class KairosStreamResolver(
         providers.map { ProviderDescriptor(it.id, it.name, it.hasSeries) }
 
     /**
-     * Sucht einen Film parallel bei allen aktivierten xStream-Anbietern (DE- + Originaltitel)
-     * und löst passende Hoster-Links auf.
+     * Sucht einen Film parallel bei allen aktivierten xStream-Anbietern (DE- + Originaltitel parallel)
+     * und löst passende Hoster-Links mit Live-Updates auf.
      */
     fun resolveMovie(
         title: String,
@@ -50,90 +55,56 @@ class KairosStreamResolver(
 
         val lock = Mutex()
         val collected = mutableListOf<ResolvedMediaSource>()
-        val failed = mutableListOf<String>()
+        val results = mutableListOf<ProviderCheckResult>()
         var checked = 0
+
+        suspend fun emitSnapshot(done: Boolean = false) {
+            val failed = results.filter { it.outcome == ProviderCheckOutcome.UNREACHABLE }.map { it.providerName }
+            send(
+                SourceResolutionUpdate(
+                    sources = StreamMatcher.rankSources(collected),
+                    isLoading = !done && checked < activeProviders.size,
+                    checkedProviders = checked,
+                    totalProviders = activeProviders.size,
+                    failedProviders = failed,
+                    providerResults = results.sortedBy { it.outcome.ordinal }
+                )
+            )
+        }
 
         supervisorScope {
             activeProviders.map { provider ->
                 launch {
-                    try {
-                        val found = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
-                            val rawCandidates = queries.flatMap { query ->
-                                runCatching { provider.search(query) }.getOrDefault(emptyList())
+                    val outcome = resolveMovieOnProvider(
+                        provider = provider,
+                        queries = queries,
+                        title = title,
+                        originalTitle = originalTitle,
+                        year = year,
+                        imdbId = imdbId
+                    ) { partial ->
+                        if (partial.isNotEmpty()) {
+                            lock.withLock {
+                                collected.addAll(partial)
+                                emitSnapshot()
                             }
-                            val matched = StreamMatcher.matchMovies(title, originalTitle, year, imdbId, rawCandidates)
-                                .take(2)
-                            matched.map { movie ->
-                                async {
-                                    runCatching { provider.streams(movie.id) }.getOrDefault(emptyList())
-                                        .mapIndexed { idx, stream ->
-                                            ResolvedMediaSource(
-                                                id = "${provider.id}:${movie.id.value}:$idx",
-                                                providerId = provider.id,
-                                                providerName = provider.name,
-                                                hosterLabel = stream.label.ifBlank { provider.name },
-                                                languageLabel = StreamMatcher.extractLanguageLabel(stream.label),
-                                                formatLabel = StreamMatcher.extractFormatLabel(stream.url, stream.mimeType),
-                                                url = stream.url,
-                                                mimeType = stream.mimeType,
-                                                headers = stream.headers
-                                            )
-                                        }
-                                }
-                            }.awaitAll().flatten()
                         }
-                        lock.withLock {
-                            checked++
-                            if (found == null) {
-                                failed.add(provider.name)
-                            } else {
-                                collected.addAll(found)
-                            }
-                            send(
-                                SourceResolutionUpdate(
-                                    sources = StreamMatcher.rankSources(collected),
-                                    isLoading = checked < activeProviders.size,
-                                    checkedProviders = checked,
-                                    totalProviders = activeProviders.size,
-                                    failedProviders = failed.toList()
-                                )
-                            )
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        lock.withLock {
-                            checked++
-                            failed.add(provider.name)
-                            send(
-                                SourceResolutionUpdate(
-                                    sources = StreamMatcher.rankSources(collected),
-                                    isLoading = checked < activeProviders.size,
-                                    checkedProviders = checked,
-                                    totalProviders = activeProviders.size,
-                                    failedProviders = failed.toList()
-                                )
-                            )
-                        }
+                    }
+                    lock.withLock {
+                        checked++
+                        results.add(outcome)
+                        emitSnapshot()
                     }
                 }
             }.forEach { it.join() }
         }
 
-        send(
-            SourceResolutionUpdate(
-                sources = StreamMatcher.rankSources(collected),
-                isLoading = false,
-                checkedProviders = activeProviders.size,
-                totalProviders = activeProviders.size,
-                failedProviders = failed.toList()
-            )
-        )
+        lock.withLock { emitSnapshot(done = true) }
     }.flowOn(Dispatchers.IO)
 
     /**
      * Sucht eine Serienepisode parallel bei allen serienfähigen xStream-Anbietern
-     * und löst die Hoster-Links für Staffel/Folge auf.
+     * und nutzt `episodesForSeason` für schnelles Staffelladen.
      */
     fun resolveEpisode(
         seriesTitle: String,
@@ -155,92 +126,287 @@ class KairosStreamResolver(
 
         val lock = Mutex()
         val collected = mutableListOf<ResolvedMediaSource>()
-        val failed = mutableListOf<String>()
+        val results = mutableListOf<ProviderCheckResult>()
         var checked = 0
+
+        suspend fun emitSnapshot(done: Boolean = false) {
+            val failed = results.filter { it.outcome == ProviderCheckOutcome.UNREACHABLE }.map { it.providerName }
+            send(
+                SourceResolutionUpdate(
+                    sources = StreamMatcher.rankSources(collected),
+                    isLoading = !done && checked < activeProviders.size,
+                    checkedProviders = checked,
+                    totalProviders = activeProviders.size,
+                    failedProviders = failed,
+                    providerResults = results.sortedBy { it.outcome.ordinal }
+                )
+            )
+        }
 
         supervisorScope {
             activeProviders.map { provider ->
                 launch {
-                    try {
-                        val found = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
-                            val rawSeries = queries.flatMap { query ->
-                                runCatching { provider.searchSeries(query) }.getOrDefault(emptyList())
+                    val outcome = resolveEpisodeOnProvider(
+                        provider = provider,
+                        queries = queries,
+                        seriesTitle = seriesTitle,
+                        originalSeriesTitle = originalSeriesTitle,
+                        seriesYear = seriesYear,
+                        seriesImdbId = seriesImdbId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber
+                    ) { partial ->
+                        if (partial.isNotEmpty()) {
+                            lock.withLock {
+                                collected.addAll(partial)
+                                emitSnapshot()
                             }
-                            val matchedSeries = StreamMatcher.matchSeries(
-                                seriesTitle, originalSeriesTitle, seriesYear, seriesImdbId, rawSeries
-                            ).take(2)
-                            matchedSeries.map { series ->
-                                async {
-                                    val episodes = runCatching { provider.episodes(series.id) }.getOrDefault(emptyList())
-                                    val target = StreamMatcher.matchEpisode(episodes, seasonNumber, episodeNumber)
-                                        ?: return@async emptyList()
-                                    runCatching { provider.streams(target.id) }.getOrDefault(emptyList())
-                                        .mapIndexed { idx, stream ->
-                                            ResolvedMediaSource(
-                                                id = "${provider.id}:${target.id.value}:$idx",
-                                                providerId = provider.id,
-                                                providerName = provider.name,
-                                                hosterLabel = stream.label.ifBlank { provider.name },
-                                                languageLabel = StreamMatcher.extractLanguageLabel(stream.label),
-                                                formatLabel = StreamMatcher.extractFormatLabel(stream.url, stream.mimeType),
-                                                url = stream.url,
-                                                mimeType = stream.mimeType,
-                                                headers = stream.headers
-                                            )
-                                        }
-                                }
-                            }.awaitAll().flatten()
                         }
-                        lock.withLock {
-                            checked++
-                            if (found == null) {
-                                failed.add(provider.name)
-                            } else {
-                                collected.addAll(found)
-                            }
-                            send(
-                                SourceResolutionUpdate(
-                                    sources = StreamMatcher.rankSources(collected),
-                                    isLoading = checked < activeProviders.size,
-                                    checkedProviders = checked,
-                                    totalProviders = activeProviders.size,
-                                    failedProviders = failed.toList()
-                                )
-                            )
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        lock.withLock {
-                            checked++
-                            failed.add(provider.name)
-                            send(
-                                SourceResolutionUpdate(
-                                    sources = StreamMatcher.rankSources(collected),
-                                    isLoading = checked < activeProviders.size,
-                                    checkedProviders = checked,
-                                    totalProviders = activeProviders.size,
-                                    failedProviders = failed.toList()
-                                )
-                            )
-                        }
+                    }
+                    lock.withLock {
+                        checked++
+                        results.add(outcome)
+                        emitSnapshot()
                     }
                 }
             }.forEach { it.join() }
         }
 
-        send(
-            SourceResolutionUpdate(
-                sources = StreamMatcher.rankSources(collected),
-                isLoading = false,
-                checkedProviders = activeProviders.size,
-                totalProviders = activeProviders.size,
-                failedProviders = failed.toList()
-            )
-        )
+        lock.withLock { emitSnapshot(done = true) }
     }.flowOn(Dispatchers.IO)
 
+    private suspend fun resolveMovieOnProvider(
+        provider: StreamProvider,
+        queries: List<String>,
+        title: String,
+        originalTitle: String,
+        year: String,
+        imdbId: String?,
+        onStreams: suspend (List<ResolvedMediaSource>) -> Unit
+    ): ProviderCheckResult {
+        var lastError: Throwable? = null
+        var anySucceeded = false
+        val rawCandidates = supervisorScope {
+            queries.take(2).map { query ->
+                async {
+                    try {
+                        withTimeout(SEARCH_TIMEOUT_MS) { provider.search(query) }
+                            .also { anySucceeded = true }
+                    } catch (e: CancellationException) {
+                        if (e is TimeoutCancellationException) {
+                            lastError = e
+                            emptyList()
+                        } else {
+                            throw e
+                        }
+                    } catch (e: Exception) {
+                        lastError = e
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+
+        if (!anySucceeded && lastError != null) {
+            return ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.UNREACHABLE,
+                detail = classifyError(lastError!!)
+            )
+        }
+
+        val matched = StreamMatcher.matchMovies(title, originalTitle, year, imdbId, rawCandidates).take(2)
+        if (matched.isEmpty()) {
+            return ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.NO_MATCH
+            )
+        }
+
+        var totalStreams = 0
+        supervisorScope {
+            matched.map { movie ->
+                launch {
+                    val resolved = try {
+                        withTimeout(RESOLVE_TIMEOUT_MS) { provider.streams(movie.id) }
+                    } catch (e: CancellationException) {
+                        if (e is TimeoutCancellationException) emptyList() else throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    val mapped = resolved.mapIndexed { idx, stream ->
+                        ResolvedMediaSource(
+                            id = "${provider.id}:${movie.id.value}:$idx",
+                            providerId = provider.id,
+                            providerName = provider.name,
+                            hosterLabel = stream.label.ifBlank { provider.name },
+                            languageLabel = StreamMatcher.extractLanguageLabel(stream.label),
+                            formatLabel = StreamMatcher.extractFormatLabel(stream.url, stream.mimeType),
+                            url = stream.url,
+                            mimeType = stream.mimeType,
+                            headers = stream.headers
+                        )
+                    }
+                    if (mapped.isNotEmpty()) {
+                        totalStreams += mapped.size
+                        onStreams(mapped)
+                    }
+                }
+            }.forEach { it.join() }
+        }
+
+        return if (totalStreams > 0) {
+            ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.FOUND,
+                streamCount = totalStreams
+            )
+        } else {
+            ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.MATCH_NO_STREAMS,
+                detail = "${matched.size} Treffer, Hoster nicht auflösbar"
+            )
+        }
+    }
+
+    private suspend fun resolveEpisodeOnProvider(
+        provider: StreamProvider,
+        queries: List<String>,
+        seriesTitle: String,
+        originalSeriesTitle: String,
+        seriesYear: String,
+        seriesImdbId: String?,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        onStreams: suspend (List<ResolvedMediaSource>) -> Unit
+    ): ProviderCheckResult {
+        var lastError: Throwable? = null
+        var anySucceeded = false
+        val rawSeries = supervisorScope {
+            queries.take(2).map { query ->
+                async {
+                    try {
+                        withTimeout(SEARCH_TIMEOUT_MS) { provider.searchSeries(query) }
+                            .also { anySucceeded = true }
+                    } catch (e: CancellationException) {
+                        if (e is TimeoutCancellationException) {
+                            lastError = e
+                            emptyList()
+                        } else {
+                            throw e
+                        }
+                    } catch (e: Exception) {
+                        lastError = e
+                        emptyList()
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+
+        if (!anySucceeded && lastError != null) {
+            return ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.UNREACHABLE,
+                detail = classifyError(lastError!!)
+            )
+        }
+
+        val matchedSeries = StreamMatcher.matchSeries(
+            seriesTitle, originalSeriesTitle, seriesYear, seriesImdbId, rawSeries
+        ).take(2)
+        if (matchedSeries.isEmpty()) {
+            return ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.NO_MATCH
+            )
+        }
+
+        var totalStreams = 0
+        var matchedEpisodeCount = 0
+        supervisorScope {
+            matchedSeries.map { series ->
+                launch {
+                    val episodes = try {
+                        withTimeout(SEARCH_TIMEOUT_MS) { provider.episodesForSeason(series.id, seasonNumber) }
+                    } catch (e: CancellationException) {
+                        if (e is TimeoutCancellationException) emptyList() else throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    val target = StreamMatcher.matchEpisode(episodes, seasonNumber, episodeNumber) ?: return@launch
+                    matchedEpisodeCount++
+                    val resolved = try {
+                        withTimeout(RESOLVE_TIMEOUT_MS) { provider.streams(target.id) }
+                    } catch (e: CancellationException) {
+                        if (e is TimeoutCancellationException) emptyList() else throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    val mapped = resolved.mapIndexed { idx, stream ->
+                        ResolvedMediaSource(
+                            id = "${provider.id}:${target.id.value}:$idx",
+                            providerId = provider.id,
+                            providerName = provider.name,
+                            hosterLabel = stream.label.ifBlank { provider.name },
+                            languageLabel = StreamMatcher.extractLanguageLabel(stream.label),
+                            formatLabel = StreamMatcher.extractFormatLabel(stream.url, stream.mimeType),
+                            url = stream.url,
+                            mimeType = stream.mimeType,
+                            headers = stream.headers
+                        )
+                    }
+                    if (mapped.isNotEmpty()) {
+                        totalStreams += mapped.size
+                        onStreams(mapped)
+                    }
+                }
+            }.forEach { it.join() }
+        }
+
+        return when {
+            totalStreams > 0 -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.FOUND,
+                streamCount = totalStreams
+            )
+            matchedEpisodeCount > 0 -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.MATCH_NO_STREAMS,
+                detail = "Episode gefunden, Hoster nicht auflösbar"
+            )
+            else -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.NO_MATCH,
+                detail = "Serie gefunden, S${seasonNumber.toString().padStart(2, '0')}E${episodeNumber.toString().padStart(2, '0')} fehlt"
+            )
+        }
+    }
+
+    private fun classifyError(error: Throwable): String {
+        val msg = error.message.orEmpty()
+        return when {
+            error is TimeoutCancellationException || error is SocketTimeoutException -> "Zeitüberschreitung"
+            error is UnknownHostException -> "DNS / Domain nicht erreichbar"
+            error is IllegalArgumentException -> "DNS-Sperre / lokale IP"
+            "HTTP 403" in msg -> "Blockiert (HTTP 403)"
+            "HTTP 503" in msg -> "Schutzseite (HTTP 503)"
+            "HTTP " in msg -> msg.substringAfter("HTTP ").take(12).let { "HTTP $it" }
+            else -> "Nicht erreichbar"
+        }
+    }
+
     private companion object {
-        const val PROVIDER_TIMEOUT_MS = 14_000L
+        const val SEARCH_TIMEOUT_MS = 11_000L
+        const val RESOLVE_TIMEOUT_MS = 20_000L
     }
 }

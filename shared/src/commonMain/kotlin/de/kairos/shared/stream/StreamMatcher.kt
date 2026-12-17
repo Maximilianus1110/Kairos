@@ -12,7 +12,23 @@ import de.kairos.tv.Series
 object StreamMatcher {
 
     private val yearRegex = Regex("\\b(19|20)\\d{2}\\b")
-    private val trailingNoiseRegex = Regex("""\b(stream|hd|deutsch|german|film|movie|serie|online|kostenlos)\b""")
+    private val trailingNoiseRegex = Regex(
+        """\b(stream|hd|4k|uhd|1080p|720p|deutsch|german|gerdub|gersub|omu|film|movie|serie|series|online|kostenlos|uncut|extended)\b"""
+    )
+    private val leadingArticleRegex = Regex("""^(the|der|die|das|ein|eine|le|la|les)\s+""")
+    private val partWordRegex = Regex("""\b(part|teil|kapitel|chapter|vol|volume)\b""")
+
+    private val numeralMap = mapOf(
+        "ii" to "2", "two" to "2", "zwei" to "2",
+        "iii" to "3", "three" to "3", "drei" to "3",
+        "iv" to "4", "four" to "4", "vier" to "4",
+        "v" to "5", "five" to "5", "fuenf" to "5",
+        "vi" to "6", "six" to "6", "sechs" to "6",
+        "vii" to "7", "seven" to "7", "sieben" to "7",
+        "viii" to "8", "eight" to "8", "acht" to "8",
+        "ix" to "9", "nine" to "9", "neun" to "9",
+        "x" to "10", "ten" to "10", "zehn" to "10"
+    )
 
     /**
      * Normalisiert Titel plattformunabhängig für fehlertoleranten Abgleich zwischen TMDB und xStream.
@@ -42,13 +58,36 @@ object StreamMatcher {
     }
 
     /**
-     * Erzeugt deduplizierte Suchbegriffe aus deutschem und Originaltitel.
+     * Kanonische Form ohne führenden Artikel, ohne „Part/Teil“ und mit vereinheitlichten Ziffern
+     * (z. B. „Dune: Part Two“ -> „dune 2“, „The Matrix“ -> „matrix“).
      */
-    fun searchQueries(title: String, originalTitle: String): List<String> =
-        listOf(title, originalTitle)
+    fun canonicalKey(raw: String): String {
+        val base = normalizeTitle(raw)
+            .replace(leadingArticleRegex, "")
+            .replace(partWordRegex, " ")
+        return base.split(' ')
+            .filter(String::isNotBlank)
+            .map { token -> numeralMap[token] ?: token }
+            .joinToString(" ")
+    }
+
+    /**
+     * Erzeugt deduplizierte Suchbegriffe aus deutschem und Originaltitel
+     * (inkl. kurzem Haupttitel ohne Doppelpunkt-Untertitel, falls vorhanden).
+     */
+    fun searchQueries(title: String, originalTitle: String): List<String> {
+        val primary = listOf(title, originalTitle)
             .map { it.trim() }
             .filter { it.isNotBlank() }
-            .distinctBy(::normalizeTitle)
+        val mainWithoutSubtitle = primary
+            .mapNotNull { t ->
+                val head = t.substringBefore(':').substringBefore(" – ").substringBefore(" - ").trim()
+                head.takeIf { it.length >= 3 && !it.equals(t, ignoreCase = true) }
+            }
+        return (primary + mainWithoutSubtitle)
+            .distinctBy(::canonicalKey)
+            .take(3)
+    }
 
     /**
      * Bewertet und filtert passende Film-Treffer aus allen xStream-Anbietern.
@@ -60,7 +99,7 @@ object StreamMatcher {
         imdbId: String?,
         candidates: List<Movie>
     ): List<Movie> {
-        val targetTitles = searchQueries(title, originalTitle).map(::normalizeTitle).filter(String::isNotBlank)
+        val targets = buildTargets(title, originalTitle)
         val targetYear = yearRegex.find(year)?.value?.toIntOrNull()
         val validImdb = imdbId?.takeIf { it.startsWith("tt") }
 
@@ -71,9 +110,10 @@ object StreamMatcher {
                     candidateTitle = candidate.title,
                     candidateYear = candidate.year,
                     candidateImdb = candidate.imdb,
-                    targetTitles = targetTitles,
+                    targets = targets,
                     targetYear = targetYear,
-                    targetImdb = validImdb
+                    targetImdb = validImdb,
+                    strictYear = true
                 )
                 if (score > 0) candidate to score else null
             }
@@ -91,7 +131,7 @@ object StreamMatcher {
         imdbId: String?,
         candidates: List<Series>
     ): List<Series> {
-        val targetTitles = searchQueries(title, originalTitle).map(::normalizeTitle).filter(String::isNotBlank)
+        val targets = buildTargets(title, originalTitle)
         val targetYear = yearRegex.find(year)?.value?.toIntOrNull()
         val validImdb = imdbId?.takeIf { it.startsWith("tt") }
 
@@ -102,7 +142,7 @@ object StreamMatcher {
                     candidateTitle = candidate.title,
                     candidateYear = candidate.year,
                     candidateImdb = candidate.imdb,
-                    targetTitles = targetTitles,
+                    targets = targets,
                     targetYear = targetYear,
                     targetImdb = validImdb,
                     strictYear = false
@@ -120,7 +160,7 @@ object StreamMatcher {
         episodes.firstOrNull { it.season == season && it.number == episodeNumber }
 
     /**
-     * Extrahiert nur tatsächlich im Hoster-Label oder in der URL erkennbare Sprach- und Format-Hinweise.
+     * Extrahiert nur tatsächlich im Hoster-Label erkennbare Sprach-Hinweise.
      */
     fun extractLanguageLabel(label: String): String? {
         val low = label.lowercase()
@@ -159,6 +199,12 @@ object StreamMatcher {
         }
     }
 
+    private fun buildTargets(title: String, originalTitle: String): List<String> =
+        listOf(title, originalTitle)
+            .flatMap { raw -> listOf(normalizeTitle(raw), canonicalKey(raw)) }
+            .filter(String::isNotBlank)
+            .distinct()
+
     private fun languagePriority(source: ResolvedMediaSource): Int {
         val text = "${source.languageLabel.orEmpty()} ${source.hosterLabel}".lowercase()
         return when {
@@ -180,41 +226,61 @@ object StreamMatcher {
         candidateTitle: String,
         candidateYear: String,
         candidateImdb: String?,
-        targetTitles: List<String>,
+        targets: List<String>,
         targetYear: Int?,
         targetImdb: String?,
-        strictYear: Boolean = true
+        strictYear: Boolean
     ): Int {
         if (targetImdb != null && candidateImdb != null) {
             return if (candidateImdb.equals(targetImdb, ignoreCase = true)) 100 else 0
         }
-        val normalizedCandidate = normalizeTitle(candidateTitle)
-        if (normalizedCandidate.isBlank()) return 0
+        val normalized = normalizeTitle(candidateTitle)
+        val canonical = canonicalKey(candidateTitle)
+        if (normalized.isBlank() && canonical.isBlank()) return 0
 
         val candidateYearInt = yearRegex.find(candidateYear)?.value?.toIntOrNull()
-        val yearMatches = targetYear == null || candidateYearInt == null || candidateYearInt == targetYear
-        val yearClose = targetYear != null && candidateYearInt != null &&
-            kotlin.math.abs(candidateYearInt - targetYear) <= 1
-
-        if (strictYear && targetYear != null && candidateYearInt != null && !yearClose) {
+        val yearDiff = if (targetYear != null && candidateYearInt != null) {
+            kotlin.math.abs(candidateYearInt - targetYear)
+        } else {
+            null
+        }
+        // Toleriert bis zu ±2 Jahre (Festival-/US-Start vs. deutscher Kinostart)
+        if (strictYear && yearDiff != null && yearDiff > 2) {
             return 0
         }
 
-        val exactMatch = targetTitles.any { it == normalizedCandidate }
+        val exactMatch = targets.any { it == normalized || it == canonical }
         if (exactMatch) {
-            return when {
-                targetYear != null && candidateYearInt == targetYear -> 90
-                yearMatches -> 80
-                yearClose -> 70
-                else -> 50
+            return when (yearDiff) {
+                0 -> 95
+                null -> 85
+                1 -> 78
+                else -> 65
             }
         }
 
-        val prefixOrContained = targetTitles.any { target ->
-            target.length >= 4 && (normalizedCandidate.startsWith("$target ") || target.startsWith("$normalizedCandidate "))
+        val prefixMatch = targets.any { target ->
+            (canonical.startsWith("$target ") || target.startsWith("$canonical ")) &&
+                minOf(canonical.length, target.length) >= 2
         }
-        if (prefixOrContained && (yearMatches || yearClose)) {
-            return if (targetYear != null && candidateYearInt == targetYear) 65 else 45
+        if (prefixMatch && (yearDiff == null || yearDiff <= 2)) {
+            return if (yearDiff == 0) 70 else 52
+        }
+
+        // Token-Überlappung für Titel mit leicht abweichender Wortstellung / Untertitel
+        val candTokens = canonical.split(' ').filter(String::isNotBlank).toSet()
+        val bestOverlap = targets.maxOfOrNull { target ->
+            val targetTokens = target.split(' ').filter(String::isNotBlank).toSet()
+            if (targetTokens.isEmpty() || candTokens.isEmpty()) 0.0
+            else {
+                val common = targetTokens.intersect(candTokens).size
+                val union = targetTokens.union(candTokens).size
+                common.toDouble() / union.toDouble()
+            }
+        } ?: 0.0
+
+        if (bestOverlap >= 0.72 && (yearDiff == null || yearDiff <= 2)) {
+            return if (yearDiff == 0) 60 else 45
         }
 
         return 0

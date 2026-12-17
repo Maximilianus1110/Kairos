@@ -83,6 +83,7 @@
     <string name="sources_empty">Keine aufgelösten Quellen gefunden. Prüfe ggf. deine aktiven Anbieter in den Einstellungen.</string>
     <string name="sources_preferred_badge">Empfohlen</string>
     <string name="sources_count_format">%1$d Quellen gefunden</string>
+    <string name="sources_provider_status_header">Anbieter-Status (%1$d/%2$d geprüft)</string>
 
     <!-- Entdecken & Suche -->
     <string name="discover_title">Entdecken</string>

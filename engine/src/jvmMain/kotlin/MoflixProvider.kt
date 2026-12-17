@@ -77,6 +77,25 @@ internal class MoflixProvider(private val fetch: SiteFetch, private val player: 
         }
     }
 
+    override suspend fun episodesForSeason(id: MediaId, season: Int): List<Episode> {
+        val key = id.value.toIntOrNull()?.takeIf { id.provider == this.id && it > 0 } ?: return emptyList()
+        return try {
+            json("$BASE/api/v1/titles/$key/seasons/$season/episodes?perPage=100&page=1")
+                .obj("pagination")?.objects("data").orEmpty().mapNotNull { item ->
+                    val number = item.firstText("episode_number").toIntOrNull()?.takeIf { it > 0 }
+                        ?: return@mapNotNull null
+                    if (item.get("primary_video")?.isJsonNull == true) return@mapNotNull null
+                    Episode(MediaId(this.id, "$key/$season/$number"), id, season, number,
+                        item.string("name").ifBlank { "Folge $number" }, image(item, "poster"),
+                        item.string("description"))
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     override suspend fun resolve(id: MediaId) = streams(id).firstOrNull()?.url
 
     override suspend fun streams(id: MediaId): List<ResolvedStream> {
