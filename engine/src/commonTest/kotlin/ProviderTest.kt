@@ -3,20 +3,16 @@ import kotlin.test.*
 
 class ProviderTest {
     @Test fun categories() {
-        val film = Movie("Test", "", "a")
-        val service = StreamService { url ->
-            assertTrue(url.contains("/categories/actionkino.json"))
-            listOf(film, film)
-        }
-        assertEquals(listOf(film), service.catalog(Category.ACTION, ""))
+        assertTrue(Netzkino.categoryUrl(Category.ACTION).contains("/categories/actionkino.json"))
     }
+
     @Test fun germanQuery() {
         assertTrue(Netzkino.searchUrl(" Käse & Öl ").contains("K%C3%A4se%20%26%20%C3%96l"))
     }
 
     @Test fun directMovie() {
         val movie = Netzkino.movie("Film", "2020", "Verleih A/Film", false)
-        assertEquals("https://pmd.netzkino-seite.netzkino.de/Verleih%20A/Film.mp4", movie?.url)
+        assertEquals("https://pmd.netzkino-seite.netzkino.de/Verleih%20A/Film.mp4", movie?.let { Netzkino.streamUrl(it.id) })
     }
 
     @Test fun exclusions() {

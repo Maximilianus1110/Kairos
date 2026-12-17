@@ -7,7 +7,7 @@ Android-TV-Prototyp mit Kotlin Multiplatform und Compose. Die Startseite lädt A
 JDK 17, Android SDK 35 und Build Tools 34.0.0 installieren. ANDROID_HOME auf das SDK setzen.
 
 ```sh
-./gradlew assembleDebug desktopTest :provider:jvmTest
+./gradlew assembleDebug desktopTest :kairos-engine:jvmTest
 adb install -r build/outputs/apk/debug/Kairos-debug.apk
 adb shell am start -n de.kairos.tv/.MainActivity
 ```
@@ -16,10 +16,10 @@ TV-Test ab Android 7. Eine Kategorie wählen, einen Film starten und mit Zurück
 
 ## Aufbau
 
-- provider ist ein eigenes Kotlin-Modul. StreamService lädt Kategorien und Suchtreffer über einen injizierten HTTP-Adapter. Es läuft im App-Prozess und lässt sich mit `:provider:jvmTest` isoliert testen. Änderungen benötigen derzeit eine neue APK.
-- commonMain enthält den Compose-Katalog und die Versionsprüfung. Desktop ist ein Kompilier- und Testziel.
-- androidMain enthält den Netzkino-HTTP-Adapter, JSON-Verarbeitung, VideoView und GitHub-Updates.
-- Bisher ist nur der direkte Netzkino-MP4-Zweig umgesetzt. Serien, weitere Anbieter, ResolveURL und Trakt sind offen.
+- `engine/` ist ein eingebundener Stand der eigenständigen Kairos Engine. Der Quellcommit steht in `engine/UPSTREAM_COMMIT`. Die Engine lässt sich mit `./gradlew -p engine jvmTest` separat testen. Die lokale Engine-Kopie dient als Grundlage, bis das private GitHub-Repo verfügbar ist.
+- Die Engine lädt Netzkino-Kategorien und durchsucht Netzkino und Internet Archive parallel. Suchergebnisse zeigen ihren Anbieter. Der Player erhält beim Öffnen eines Treffers die aufgelöste Stream-URL.
+- `commonMain` enthält den Compose-Katalog und die Versionsprüfung. `androidMain` enthält VideoView, In-App-Updates und die verschlüsselte Tokenablage. Desktop ist ein Kompilier- und Testziel.
+- Serien, weitere Anbieter, ResolveURL und Trakt sind offen. Die Bestandsaufnahme zur Portierung steht in `engine/README.md`.
 
 ## Private Entwicklungsupdates
 

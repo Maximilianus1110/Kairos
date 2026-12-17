@@ -3,6 +3,7 @@ package de.kairos.tv
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.InputType
@@ -154,11 +155,8 @@ private fun Activity.download(token: String, job: Job?): File? {
         job?.ensureActive()
         val next = packageManager.getPackageArchiveInfo(staging.path, PackageManager.GET_SIGNATURES)
             ?: throw UpdateError("Android kann die heruntergeladene APK nicht lesen.")
-        if (next.packageName != packageName || next.versionName != tag.removePrefix("v") ||
-            PackageInfoCompat.getLongVersionCode(next) <= PackageInfoCompat.getLongVersionCode(current)
-        ) throw UpdateError("Paket oder Version der APK passt nicht.")
-        if (current.signatures.isNullOrEmpty() || !current.signatures.contentEquals(next.signatures)) {
-            throw UpdateError("Die APK hat eine andere Signatur als deine installierte Version.")
+        if (!next.identity().isUpgradeOf(current.identity(), tag)) {
+            throw UpdateError("Paket, Version oder Signatur der APK passt nicht zur installierten App.")
         }
         if (!staging.renameTo(apk)) throw UpdateError("Die APK konnte nicht gespeichert werden.")
         return apk
@@ -166,6 +164,14 @@ private fun Activity.download(token: String, job: Job?): File? {
         staging.delete()
     }
 }
+
+@Suppress("DEPRECATION")
+private fun PackageInfo.identity() = ApkIdentity(
+    packageName,
+    versionName.orEmpty(),
+    PackageInfoCompat.getLongVersionCode(this),
+    signatures.orEmpty().map { it.toCharsString() }.toSet()
+)
 
 internal fun Activity.editUpdateToken() {
     val input = EditText(this).apply {

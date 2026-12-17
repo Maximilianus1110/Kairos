@@ -31,10 +31,11 @@ private fun tile(title: String, modifier: Modifier = Modifier, click: () -> Unit
 }
 
 @Composable
-fun Catalog(service: StreamService, error: String?, update: suspend () -> String, editToken: () -> Unit, play: (Movie) -> Unit) {
+fun Catalog(service: StreamService, error: String?, update: suspend () -> String, editToken: () -> Unit, play: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<Category?>(Category.ACTION) }
     var notice by remember { mutableStateOf("") }
+    var resolving by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var request by remember { mutableStateOf(0) }
@@ -51,11 +52,13 @@ fun Catalog(service: StreamService, error: String?, update: suspend () -> String
         movies = emptyList()
         status = "Suche läuft …"
         try {
-            movies = withContext(Dispatchers.IO) { service.catalog(selected, term) }
-            status = if (movies.isEmpty()) "Keine direkten Treffer für „$term“" else "Netzkino   /   $term   /   ${movies.size} Filme"
+            val result = service.catalog(selected, term)
+            movies = result.movies
+            status = if (movies.isEmpty()) "Keine direkten Treffer für „$term“" else "$term   /   ${movies.size} Filme"
+            if (result.unavailable.isNotEmpty()) status += "   ·   Nicht erreichbar: ${result.unavailable.joinToString()}"
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            status = "Netzkino nicht erreichbar. Bitte erneut suchen."
+            status = "Suche fehlgeschlagen. Bitte erneut suchen."
         }
     }
     Column(Modifier.fillMaxSize().background(ink).padding(horizontal = 36.dp, vertical = 24.dp),
@@ -92,8 +95,25 @@ fun Catalog(service: StreamService, error: String?, update: suspend () -> String
         }
         label(notice.ifEmpty { error ?: status }, 15, gold)
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items(movies, key = { it.url }) { movie ->
-                tile("▶    ${movie.title}    ${movie.year}", Modifier.fillMaxWidth()) { play(movie) }
+            items(movies, key = { "${it.id.provider}:${it.id.value}" }) { movie ->
+                tile("▶    ${movie.title}    ${movie.year}    ·    ${service.sourceName(movie.id)}",
+                    Modifier.fillMaxWidth()) {
+                    if (!resolving) scope.launch {
+                        resolving = true
+                        notice = "Lade Stream …"
+                        try {
+                            val url = service.resolve(movie.id)
+                            notice = if (url == null) "Dieser Stream ist nicht verfügbar." else ""
+                            if (url != null) play(url)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            notice = "Der Anbieter konnte den Stream nicht laden."
+                        } finally {
+                            resolving = false
+                        }
+                    }
+                }
             }
         }
     }
