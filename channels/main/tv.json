@@ -3,10 +3,10 @@
   "channel": "main",
   "app": "tv",
   "versionName": "0.6.0",
-  "versionCode": 10003,
-  "commitSha": "dc018fb",
-  "commitMessage": "TV-Player: neue OSD-Steuerung mit Scrub-Vorschau, OK-Pause, Einstellungen-Menü & Glas-Play-Button ",
-  "builtAt": "2026-12-18T10:41:43Z",
+  "versionCode": 10006,
+  "commitSha": "4f21f82",
+  "commitMessage": "Merge branch 'dev' ",
+  "builtAt": "2026-12-18T13:40:20Z",
   "apkPath": "channels/main/Kairos-TV.apk",
-  "apkSize": 3257738
+  "apkSize": 3290562
 }
