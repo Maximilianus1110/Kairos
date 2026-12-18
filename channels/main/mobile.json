@@ -3,10 +3,10 @@
   "channel": "main",
   "app": "mobile",
   "versionName": "0.2.0",
-  "versionCode": 10013,
-  "commitSha": "1bee1c1",
-  "commitMessage": "Fix Serienstream v2 nested-anchor search parsing, add suggest/slug fallback, and Laravel CSRF login ",
-  "builtAt": "2026-12-18T17:25:36Z",
+  "versionCode": 10018,
+  "commitSha": "0bfea13",
+  "commitMessage": "Merge pull request #2 from Maximilianus1110/dev ",
+  "builtAt": "2026-12-18T19:11:45Z",
   "apkPath": "channels/main/Kairos-Mobile.apk",
-  "apkSize": 4746163
+  "apkSize": 4762671
 }
