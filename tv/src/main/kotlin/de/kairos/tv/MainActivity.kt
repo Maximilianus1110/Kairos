@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import de.kairos.shared.catalog.ContinueWatchingEntry
+import de.kairos.shared.catalog.ContinueWatchingPlanner
 import de.kairos.shared.catalog.IntroDbClient
 import de.kairos.shared.catalog.TmdbClient
 import de.kairos.shared.model.*
@@ -22,6 +24,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
@@ -692,12 +697,48 @@ private fun MainActivity.TvExperience(
         )
     }
 
-    val continueWatchingCards = remember(library.progress) {
-        library.progress
-            .filter { !it.seen && it.progressPercent > 0.5 }
-            .sortedByDescending { it.updatedAtMs }
-            .take(20)
-            .map { progressToCard(it, "cw") }
+    var continueWatchingEntries by remember { mutableStateOf<List<ContinueWatchingEntry>>(emptyList()) }
+    LaunchedEffect(library.progress, catalogVersion) {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        continueWatchingEntries = ContinueWatchingPlanner.resolve(
+            allProgress = library.progress,
+            fetchDetails = { kind, id -> runCatching { tmdb.details(kind, id) }.getOrNull() },
+            fetchSeasonEpisodes = { tvId, season ->
+                runCatching { tmdb.seasonEpisodes(tvId, season) }.getOrDefault(emptyList())
+            },
+            todayIsoDate = today
+        )
+    }
+
+    fun continueEntryToCard(entry: ContinueWatchingEntry, prefix: String): TvCardItem {
+        val base = progressToCard(entry.progress, prefix)
+        if (!entry.isNextEpisode) return base
+        val item = entry.progress.item
+        val epCode = PlayerFormatters.episodeCode(item.season, item.episode)
+        val sub = listOfNotNull(
+            epCode,
+            item.title.takeIf(String::isNotBlank),
+            "Nächste Folge"
+        ).joinToString(" · ")
+        return base.copy(
+            subtitle = sub.ifBlank { "Nächste Folge" },
+            progress = null,
+            seen = false
+        )
+    }
+
+    val continueWatchingCards = remember(continueWatchingEntries) {
+        continueWatchingEntries.map { continueEntryToCard(it, "cw") }
+    }
+    val movieContinueCards = remember(continueWatchingEntries) {
+        continueWatchingEntries
+            .filter { it.matchesFilter(filterKind = MediaKind.MOVIE) }
+            .map { continueEntryToCard(it, "cw_mov") }
+    }
+    val seriesContinueCards = remember(continueWatchingEntries) {
+        continueWatchingEntries
+            .filter { it.matchesFilter(filterKind = MediaKind.SERIES) }
+            .map { continueEntryToCard(it, "cw_ser") }
     }
     val seenHistoryCards = remember(library.progress) {
         library.progress
@@ -736,29 +777,37 @@ private fun MainActivity.TvExperience(
         TvSection.HOME -> settings.homeSectionOrder
             .filter { it !in settings.hiddenHomeSections }
             .mapNotNull(::shelfForHomeSection)
-        TvSection.MOVIES -> listOf(
-            TvShelf("mov_pop", "Beliebte Filme", decorateItems(catalog.popularMovies)),
-            TvShelf("mov_new", "Neu im Kino", decorateItems(catalog.nowPlayingMovies)),
-            TvShelf("mov_top", "Bestbewertete Filme", decorateItems(catalog.topRatedMovies)),
-            TvShelf("mov_action", "Action", decorateItems(genreBuckets[28].orEmpty())),
-            TvShelf("mov_scifi", "Sci-Fi", decorateItems(genreBuckets[878].orEmpty()))
-        )
-        TvSection.SERIES -> listOf(
-            TvShelf("ser_pop", "Beliebte Serien", decorateItems(catalog.popularSeries)),
-            TvShelf("ser_air", "Aktuell laufend", decorateItems(catalog.onTheAirSeries)),
-            TvShelf("ser_top", "Bestbewertete Serien", decorateItems(catalog.topRatedSeries)),
-            TvShelf("ser_anime", "Anime", decorateItems(catalog.anime)),
-            TvShelf("ser_docs", "Dokumentationen", decorateItems(catalog.docs))
-        )
+        TvSection.MOVIES -> buildList {
+            if (movieContinueCards.isNotEmpty()) {
+                add(TvShelf("mov_cw", "Weiterschauen", movieContinueCards, wide = true))
+            }
+            add(TvShelf("mov_pop", "Beliebte Filme", decorateItems(catalog.popularMovies)))
+            add(TvShelf("mov_new", "Neu im Kino", decorateItems(catalog.nowPlayingMovies)))
+            add(TvShelf("mov_top", "Bestbewertete Filme", decorateItems(catalog.topRatedMovies)))
+            add(TvShelf("mov_action", "Action", decorateItems(genreBuckets[28].orEmpty())))
+            add(TvShelf("mov_scifi", "Sci-Fi", decorateItems(genreBuckets[878].orEmpty())))
+        }
+        TvSection.SERIES -> buildList {
+            if (seriesContinueCards.isNotEmpty()) {
+                add(TvShelf("ser_cw", "Weiterschauen", seriesContinueCards, wide = true))
+            }
+            add(TvShelf("ser_pop", "Beliebte Serien", decorateItems(catalog.popularSeries)))
+            add(TvShelf("ser_air", "Aktuell laufend", decorateItems(catalog.onTheAirSeries)))
+            add(TvShelf("ser_top", "Bestbewertete Serien", decorateItems(catalog.topRatedSeries)))
+            add(TvShelf("ser_anime", "Anime", decorateItems(catalog.anime)))
+            add(TvShelf("ser_docs", "Dokumentationen", decorateItems(catalog.docs)))
+        }
         TvSection.SEARCH -> listOf(
             TvShelf("search_mov", "Filme", decorateItems(searchResults.filter { it.kind == MediaKind.MOVIE })),
             TvShelf("search_ser", "Serien", decorateItems(searchResults.filter { it.kind == MediaKind.SERIES }))
         )
-        TvSection.LIBRARY -> listOf(
-            TvShelf("lib_cw", "Weiterschauen", continueWatchingCards, wide = true),
-            TvShelf("lib_wl", "Meine Merkliste", watchlistCards, wide = false),
-            TvShelf("lib_seen", "Zuletzt gesehen", seenHistoryCards, wide = true)
-        )
+        TvSection.LIBRARY -> buildList {
+            if (continueWatchingCards.isNotEmpty()) {
+                add(TvShelf("lib_cw", "Weiterschauen", continueWatchingCards, wide = true))
+            }
+            add(TvShelf("lib_wl", "Meine Merkliste", watchlistCards, wide = false))
+            add(TvShelf("lib_seen", "Zuletzt gesehen", seenHistoryCards, wide = true))
+        }
         TvSection.SETTINGS -> emptyList()
     }
 

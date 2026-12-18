@@ -113,7 +113,9 @@ object TmdbJsonParser {
         } else {
             obj.intVal("runtime")?.takeIf { it > 0 }
         }
-        val genres = obj.objects("genres").mapNotNull { it.str("name").takeIf(String::isNotBlank) }
+        val genreObjects = obj.objects("genres")
+        val genres = genreObjects.mapNotNull { it.str("name").takeIf(String::isNotBlank) }
+        val genreIds = genreObjects.mapNotNull { it.intVal("id") }
         val imdbId = obj.str("imdb_id").takeIf { it.startsWith("tt") }
             ?: obj.obj("external_ids")?.str("imdb_id")?.takeIf { it.startsWith("tt") }
 
@@ -196,6 +198,7 @@ object TmdbJsonParser {
             backdropUrl = imageUrl(obj.str("backdrop_path"), "w1280"),
             imdbId = imdbId,
             genres = genres,
+            genreIds = genreIds,
             cast = cast,
             directors = directors,
             trailers = trailers,

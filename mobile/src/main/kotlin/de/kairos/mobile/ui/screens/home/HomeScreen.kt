@@ -45,10 +45,10 @@ import de.kairos.mobile.ui.components.OfflineBanner
 import de.kairos.mobile.ui.components.PosterCard
 import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.mobile.ui.theme.KairosSpacing
+import de.kairos.shared.catalog.ContinueWatchingEntry
 import de.kairos.shared.model.HomeSectionId
 import de.kairos.shared.model.MediaKind
 import de.kairos.shared.player.PlayerFormatters
-import de.kairos.tv.LibraryProgress
 
 /**
  * Startseite gemäß DESIGN.md Abschnitt 7.1:
@@ -197,14 +197,9 @@ fun HomeScreen(
                                             ContinueWatchingRail(
                                                 entries = state.continueWatching,
                                                 onClickEntry = { entry ->
-                                                    val tmdbId = entry.item.canonical?.showTmdb ?: entry.item.canonical?.tmdb
+                                                    val tmdbId = entry.tmdbId ?: entry.progress.item.canonical?.showTmdb ?: entry.progress.item.canonical?.tmdb
                                                     if (tmdbId != null) {
-                                                        val kind = if (entry.item.mediaType == "episode" || entry.item.mediaType == "series") {
-                                                            MediaKind.SERIES
-                                                        } else {
-                                                            MediaKind.MOVIE
-                                                        }
-                                                        onOpenDetails(kind, tmdbId)
+                                                        onOpenDetails(entry.kind, tmdbId)
                                                     }
                                                 }
                                             )
@@ -237,6 +232,20 @@ fun HomeScreen(
                                 )
                             }
                         } else {
+                            val filteredContinue = state.filteredContinueWatching()
+                            if (filteredContinue.isNotEmpty()) {
+                                item(key = "continue_watching_${state.activeFilter.name}") {
+                                    ContinueWatchingRail(
+                                        entries = filteredContinue,
+                                        onClickEntry = { entry ->
+                                            val tmdbId = entry.tmdbId ?: entry.progress.item.canonical?.showTmdb ?: entry.progress.item.canonical?.tmdb
+                                            if (tmdbId != null) {
+                                                onOpenDetails(entry.kind, tmdbId)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                             items(state.rails, key = { it.id }) { rail ->
                                 HomePosterRail(
                                     rail = rail,
@@ -297,22 +306,27 @@ private fun HomePosterRail(
 }
 
 @Composable
-private fun ContinueWatchingRail(
-    entries: List<LibraryProgress>,
-    onClickEntry: (LibraryProgress) -> Unit
+internal fun ContinueWatchingRail(
+    entries: List<ContinueWatchingEntry>,
+    onClickEntry: (ContinueWatchingEntry) -> Unit
 ) {
     ContentRail(title = stringResource(R.string.home_section_continue)) {
-        items(entries, key = { "cw_${it.item.provider}_${it.item.id}" }) { entry ->
-            val title = entry.item.seriesTitle?.takeIf(String::isNotBlank) ?: entry.item.title
-            val epCode = PlayerFormatters.episodeCode(entry.item.season, entry.item.episode)
-            val remaining = PlayerFormatters.remainingMinutes(entry.positionMs, entry.durationMs)
-                ?.let { stringResource(R.string.details_remaining_format, it) }
-            val subtitle = listOfNotNull(epCode, remaining).joinToString(" · ")
+        items(entries, key = { "cw_${it.progress.item.provider}_${it.progress.item.id}" }) { entry ->
+            val rec = entry.progress
+            val title = rec.item.seriesTitle?.takeIf(String::isNotBlank) ?: rec.item.title
+            val epCode = PlayerFormatters.episodeCode(rec.item.season, rec.item.episode)
+            val statusText = if (entry.isNextEpisode) {
+                "Nächste Folge"
+            } else {
+                PlayerFormatters.remainingMinutes(rec.positionMs, rec.durationMs)
+                    ?.let { stringResource(R.string.details_remaining_format, it) }
+            }
+            val subtitle = listOfNotNull(epCode, statusText).joinToString(" · ")
             LandscapeCard(
                 title = title,
-                subtitle = subtitle.ifBlank { entry.item.title.takeIf { it != title } },
-                imageUrl = entry.item.artwork,
-                progress = (entry.progressPercent / 100.0).toFloat(),
+                subtitle = subtitle.ifBlank { rec.item.title.takeIf { it != title } },
+                imageUrl = rec.item.artwork,
+                progress = if (entry.isNextEpisode) null else (rec.progressPercent / 100.0).toFloat().takeIf { it > 0.005f },
                 onClick = { onClickEntry(entry) },
                 modifier = Modifier.width(228.dp)
             )

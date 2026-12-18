@@ -205,6 +205,7 @@ data class TmdbDetails(
     val backdropUrl: String? = null,
     val imdbId: String? = null,
     val genres: List<String> = emptyList(),
+    val genreIds: List<Int> = emptyList(),
     val cast: List<CastMember> = emptyList(),
     val directors: List<String> = emptyList(),
     val trailers: List<TrailerInfo> = emptyList(),

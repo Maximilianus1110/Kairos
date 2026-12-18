@@ -3,6 +3,8 @@ package de.kairos.mobile.ui.screens.discover
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.kairos.mobile.KairosAppContainer
+import de.kairos.shared.catalog.ContinueWatchingEntry
+import de.kairos.shared.catalog.ContinueWatchingPlanner
 import de.kairos.shared.model.DiscoverFilter
 import de.kairos.shared.model.DiscoverSort
 import de.kairos.shared.model.MediaKind
@@ -13,20 +15,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class DiscoverUiState(
     val query: String = "",
     val filter: DiscoverFilter = DiscoverFilter(),
     val results: List<TmdbItem> = emptyList(),
+    val continueWatching: List<ContinueWatchingEntry> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val currentPage: Int = 1,
     val hasMore: Boolean = true,
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    fun filteredContinueWatching(): List<ContinueWatchingEntry> {
+        if (query.isNotBlank()) return emptyList()
+        if (filter.kind == null && filter.genreId == null) return emptyList()
+        return continueWatching.filter { entry ->
+            entry.matchesFilter(filterKind = filter.kind, filterGenreId = filter.genreId)
+        }
+    }
+}
 
 /**
  * ViewModel für Entdecken & Suche mit Debounce, letzten Suchanfragen, TMDB-Filtern
@@ -46,6 +61,20 @@ class DiscoverViewModel(
         viewModelScope.launch {
             container.preferences.state.collect { prefs ->
                 _uiState.update { it.copy(recentSearches = prefs.recentSearches) }
+            }
+        }
+        viewModelScope.launch {
+            container.sync.library.collectLatest { library ->
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val resolved = ContinueWatchingPlanner.resolve(
+                    allProgress = library.progress,
+                    fetchDetails = { kind, id -> runCatching { container.tmdb.details(kind, id) }.getOrNull() },
+                    fetchSeasonEpisodes = { tvId, season ->
+                        runCatching { container.tmdb.seasonEpisodes(tvId, season) }.getOrDefault(emptyList())
+                    },
+                    todayIsoDate = today
+                )
+                _uiState.update { it.copy(continueWatching = resolved) }
             }
         }
         reload(debounced = false)
