@@ -36,6 +36,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -420,7 +421,7 @@ internal fun TvSpotlightExpandBrowse(
  * Fixiertes Netflix-TV-Karussell für „Spotlight Expand“:
  * - Position 0: großer 16:9-Slot an Stelle 1, normale Poster rechts daneben.
  * - Ab Position 1 (n >= 1): Fokus-Position bleibt fest an Stelle 2 verankert (1 Poster links sichtbar),
- *   nur der Katalog schiebt durch – inkl. sanfter 90 % -> 100 % End-Animation ohne Breiten-Ruckeln.
+ *   und der Katalog gleitet sanft horizontal wie bei Netflix durch (ohne Zoom-/10%-Animation).
  * - Beim Wechsel in eine andere Kategorie/Reihe springt die Reihe immer auf Position 1 (Index 0).
  */
 @Composable
@@ -452,24 +453,35 @@ private fun SpotlightExpandRow(
 
     // Sichtbares Fenster: bei Index 0 ab 0, ab Index 1 genau 1 Poster links (safeIndex - 1) + Fokus an Slot 2
     val windowStart = if (anchoredAtSecond) safeIndex - 1 else 0
-    val visibleCount = 6
+    val visibleCount = 7
+
+    val posterBaseWidth = if (shelf.wide) 220.dp else 144.dp
+    val stepPx = with(LocalDensity.current) { (posterBaseWidth + 14.dp).toPx() }
+    val slideOffset = remember(shelf.id) { Animatable(0f) }
+    var prevWindowStart by remember(shelf.id) { mutableIntStateOf(0) }
+
+    LaunchedEffect(windowStart) {
+        val delta = windowStart - prevWindowStart
+        prevWindowStart = windowStart
+        if (delta == 1 || delta == -1) {
+            slideOffset.snapTo(delta * stepPx)
+            slideOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            )
+        } else {
+            slideOffset.snapTo(0f)
+        }
+    }
 
     val slot0Width by animateDpAsState(
-        targetValue = when {
-            hasFocus && !anchoredAtSecond -> 374.dp
-            shelf.wide -> 220.dp
-            else -> 144.dp
-        },
-        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+        targetValue = if (hasFocus && !anchoredAtSecond) 374.dp else posterBaseWidth,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "spotlightSlot0Width"
     )
     val slot1Width by animateDpAsState(
-        targetValue = when {
-            hasFocus && anchoredAtSecond -> 374.dp
-            shelf.wide -> 220.dp
-            else -> 144.dp
-        },
-        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+        targetValue = if (hasFocus && anchoredAtSecond) 374.dp else posterBaseWidth,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "spotlightSlot1Width"
     )
 
@@ -533,7 +545,7 @@ private fun SpotlightExpandRow(
                 val slotWidth = when (slot) {
                     0 -> slot0Width
                     1 -> slot1Width
-                    else -> if (shelf.wide) 220.dp else 144.dp
+                    else -> posterBaseWidth
                 }
 
                 if (isSpotlightSlot) {
@@ -549,7 +561,8 @@ private fun SpotlightExpandRow(
                         entry = item,
                         width = slotWidth,
                         wide = shelf.wide,
-                        dimmed = hasFocus && slot == 0 && anchoredAtSecond
+                        dimmed = hasFocus && slot == 0 && anchoredAtSecond,
+                        slideOffsetPx = slideOffset.value
                     )
                 }
             }
@@ -558,8 +571,7 @@ private fun SpotlightExpandRow(
 }
 
 /**
- * Verankerte 16:9-Spotlight-Kachel mit sanfter End-Animation (letzte 10 %: 90 % -> 100 % Einrasten)
- * und Crossfade, sodass beim Weiterschalten kein Breiten-Ruckeln entsteht.
+ * Verankerte 16:9-Spotlight-Kachel mit ruhigem Crossfade ohne Zoom-/Skalierungs-Animation.
  */
 @Composable
 private fun AnchoredSpotlightCard(
@@ -570,17 +582,6 @@ private fun AnchoredSpotlightCard(
 ) {
     val height = 210.dp
     val shape = RoundedCornerShape(12.dp)
-    val settle = remember { Animatable(1f) }
-
-    LaunchedEffect(entry.key) {
-        settle.snapTo(0.90f)
-        settle.animateTo(
-            targetValue = 1.0f,
-            animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing)
-        )
-    }
-
-    val progress = ((settle.value - 0.90f) / 0.10f).coerceIn(0f, 1f)
 
     Box(
         Modifier
@@ -592,19 +593,11 @@ private fun AnchoredSpotlightCard(
     ) {
         Crossfade(
             targetState = entry,
-            animationSpec = tween(175, easing = FastOutSlowInEasing),
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
             label = "spotlightCrossfade"
         ) { current ->
             val image = current.backdropUrl ?: current.posterUrl
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = settle.value
-                        scaleY = settle.value
-                        alpha = 0.78f + 0.22f * progress
-                    }
-            ) {
+            Box(Modifier.fillMaxSize()) {
                 TvArtwork(image, Modifier.fillMaxSize(), wide = true)
 
                 Box(
@@ -695,7 +688,8 @@ private fun CompactPosterCard(
     entry: TvCardItem,
     width: androidx.compose.ui.unit.Dp,
     wide: Boolean,
-    dimmed: Boolean
+    dimmed: Boolean,
+    slideOffsetPx: Float = 0f
 ) {
     val height = 210.dp
     val shape = RoundedCornerShape(12.dp)
@@ -705,7 +699,10 @@ private fun CompactPosterCard(
         Modifier
             .width(width)
             .height(height)
-            .graphicsLayer { alpha = if (dimmed) 0.72f else 1f }
+            .graphicsLayer {
+                translationX = slideOffsetPx
+                alpha = if (dimmed) 0.72f else 1f
+            }
             .clip(shape)
             .background(tvSurface)
     ) {
