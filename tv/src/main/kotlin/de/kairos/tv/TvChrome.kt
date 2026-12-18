@@ -27,6 +27,7 @@ import de.kairos.shared.model.HomeSectionId
 import de.kairos.shared.model.MediaKind
 import de.kairos.shared.model.TmdbGenres
 import de.kairos.shared.model.TmdbItem
+import de.kairos.shared.model.TvUiStyle
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date

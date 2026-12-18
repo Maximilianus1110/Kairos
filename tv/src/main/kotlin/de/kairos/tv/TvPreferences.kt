@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kairos.shared.catalog.TmdbClient
 import de.kairos.shared.model.SourceSelectionMode
+import de.kairos.shared.model.TvUiStyle
 import de.kairos.shared.storage.KairosPreferences
 import de.kairos.shared.storage.KairosSettingsSnapshot
 import kotlinx.coroutines.CancellationException
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 private val DEFAULT_TV_SPEEDS = listOf(0.75f, 0.95f, 1.0f, 1.25f, 1.5f)
 
 private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
+    DESIGN("Design & Layout", TvSymbol.SLIDERS),
     PLAYBACK("Wiedergabe", TvSymbol.PLAY),
     HOME("Startseite", TvSymbol.HOME),
     NETWORK("Netzwerk & DNS", TvSymbol.SHIELD),
@@ -42,7 +44,7 @@ private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
 }
 
 /**
- * Premium Deluxe 2-Spalten-Einstellungen (Apple TV / Arctic Fuse 2 Split-Pane) für D-Pad-Fernbedienung.
+ * 2-Spalten-Einstellungen (Split-Pane) inkl. Live-Design-Auswahl für 4 TV-Oberflächenstile.
  */
 @Composable
 internal fun MainActivity.TvPreferences(
@@ -56,7 +58,7 @@ internal fun MainActivity.TvPreferences(
 ) {
     val scope = rememberCoroutineScope()
     val connected by sync.traktConnected.collectAsState()
-    var activeTab by remember { mutableStateOf(SettingsTab.PLAYBACK) }
+    var activeTab by remember { mutableStateOf(SettingsTab.DESIGN) }
     var updateInProgress by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -74,7 +76,7 @@ internal fun MainActivity.TvPreferences(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 TvLabel("Einstellungen", 34, weight = FontWeight.Bold)
                 TvLabel(
-                    "Kairos TV v${BuildConfig.VERSION_NAME} · Premium Deluxe Edition",
+                    "Kairos TV v${BuildConfig.VERSION_NAME} · ${settings.tvUiStyle.displayTitle()}",
                     14,
                     color = tvPrimaryLight,
                     weight = FontWeight.Medium
@@ -104,10 +106,11 @@ internal fun MainActivity.TvPreferences(
                     .width(260.dp)
                     .fillMaxHeight()
                     .focusGroup(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 SettingsTab.entries.forEach { tab ->
                     val subtitle = when (tab) {
+                        SettingsTab.DESIGN -> settings.tvUiStyle.displayTitle()
                         SettingsTab.PLAYBACK -> "Tempo ${formatSpeedLabel(settings.playbackSpeed)}"
                         SettingsTab.HOME -> "$visibleCategoriesCount / ${settings.homeSectionOrder.size} sichtbar"
                         SettingsTab.NETWORK -> settings.dnsMode.label.substringBefore(" (")
@@ -134,6 +137,36 @@ internal fun MainActivity.TvPreferences(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (activeTab) {
+                    SettingsTab.DESIGN -> {
+                        item("design_head") {
+                            SettingsCard(
+                                "TV-OBERFLÄCHENSTIL WÄHLEN",
+                                "Wechsle jederzeit live zwischen 4 kompletten TV-Layouts – alle nutzen die neuen TMDB-ClearLogo-Titelbanner."
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    TvUiStyle.entries.chunked(2).forEach { pair ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            pair.forEach { style ->
+                                                ThemeStylePreviewCard(
+                                                    style = style,
+                                                    selected = settings.tvUiStyle == style,
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = {
+                                                        prefs.setTvUiStyle(style)
+                                                        notice = "TV-Design auf „${style.displayTitle()}“ umgestellt."
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     SettingsTab.PLAYBACK -> {
                         item("pb_behavior") {
                             SettingsCard(
@@ -490,6 +523,190 @@ internal fun MainActivity.TvPreferences(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ThemeStylePreviewCard(
+    style: TvUiStyle,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    val bg = when {
+        focused -> tvPlayFill
+        selected -> tvPrimary.copy(alpha = 0.18f)
+        else -> tvBackground.copy(alpha = 0.72f)
+    }
+    val titleColor = if (focused) tvOnPlay else if (selected) tvPrimaryLight else tvText
+    val descColor = if (focused) tvOnPlay.copy(alpha = 0.76f) else tvMuted
+
+    Column(
+        modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(bg)
+            .border(
+                width = if (focused) 2.dp else if (selected) 1.5.dp else 1.dp,
+                color = if (focused) tvPrimaryLight else if (selected) tvPrimary else tvBorder,
+                shape = shape
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Miniatur-Layoutvorschau (16:9-Schema)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(82.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tvBackground)
+                .border(1.dp, tvBorder.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                .padding(6.dp)
+        ) {
+            when (style) {
+                TvUiStyle.CLASSIC -> {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Linke Seitenleiste
+                        Column(
+                            Modifier.width(14.dp).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(tvPanel).padding(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(2.dp)).background(tvPrimaryLight))
+                            repeat(3) {
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(tvSubtle.copy(alpha = 0.45f)))
+                            }
+                        }
+                        // Hero + Posterreihe
+                        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(4.dp))
+                                    .background(tvPrimaryDeep.copy(alpha = 0.35f)).padding(6.dp)
+                            ) {
+                                Box(Modifier.align(Alignment.BottomStart).width(44.dp).height(7.dp).clip(RoundedCornerShape(2.dp)).background(tvText))
+                            }
+                            Row(Modifier.fillMaxWidth().height(26.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                repeat(5) { idx ->
+                                    Box(
+                                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                                            .background(if (idx == 0) tvPrimary.copy(alpha = 0.5f) else tvPanel)
+                                            .border(if (idx == 0) 1.dp else 0.dp, Color.White, RoundedCornerShape(3.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                TvUiStyle.SPOTLIGHT_EXPAND -> {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        // Zentrierte Top-Bar
+                        Row(Modifier.fillMaxWidth().height(9.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(18.dp).height(6.dp).clip(RoundedCornerShape(99.dp)).background(tvText))
+                            Spacer(Modifier.width(5.dp))
+                            repeat(3) {
+                                Box(Modifier.width(14.dp).height(4.dp).clip(RoundedCornerShape(99.dp)).background(tvSubtle.copy(alpha = 0.5f)))
+                                Spacer(Modifier.width(4.dp))
+                            }
+                        }
+                        // Aufgeklappte 16:9-Fokuskachel + normale Poster daneben
+                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                Modifier.weight(2.2f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
+                                    .background(tvPrimary.copy(alpha = 0.38f))
+                                    .border(1.2.dp, Color.White, RoundedCornerShape(4.dp)).padding(5.dp)
+                            ) {
+                                Box(Modifier.align(Alignment.BottomStart).width(36.dp).height(6.dp).clip(RoundedCornerShape(2.dp)).background(tvText))
+                            }
+                            repeat(2) {
+                                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(tvPanel))
+                            }
+                        }
+                        // Inline Metadaten-Linie darunter
+                        Box(Modifier.width(74.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(tvMuted.copy(alpha = 0.6f)))
+                    }
+                }
+                TvUiStyle.CINEMA_CARD -> {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        // Top-Bar
+                        Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.Center) {
+                            Box(Modifier.width(18.dp).height(6.dp).clip(RoundedCornerShape(99.dp)).background(tvText))
+                            Spacer(Modifier.width(5.dp))
+                            repeat(3) {
+                                Box(Modifier.width(14.dp).height(4.dp).clip(RoundedCornerShape(99.dp)).background(tvSubtle.copy(alpha = 0.5f)))
+                                Spacer(Modifier.width(4.dp))
+                            }
+                        }
+                        // Großes abgerundetes Kino-Banner mit Pill-Buttons
+                        Box(
+                            Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(6.dp))
+                                .background(tvPrimaryDeep.copy(alpha = 0.45f))
+                                .border(1.dp, tvBorder, RoundedCornerShape(6.dp)).padding(6.dp)
+                        ) {
+                            Column(Modifier.align(Alignment.BottomStart), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(Modifier.width(46.dp).height(6.dp).clip(RoundedCornerShape(2.dp)).background(tvText))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.width(24.dp).height(7.dp).clip(RoundedCornerShape(99.dp)).background(tvPlayFill))
+                                    Box(Modifier.width(20.dp).height(7.dp).clip(RoundedCornerShape(99.dp)).background(tvPanel))
+                                }
+                            }
+                        }
+                        // Untere Posterreihe
+                        Row(Modifier.fillMaxWidth().height(14.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            repeat(5) {
+                                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(tvPanel))
+                            }
+                        }
+                    }
+                }
+                TvUiStyle.HORIZON -> {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        // Top-Left Nav + Uhrzeit rechts
+                        Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(Modifier.width(18.dp).height(6.dp).clip(RoundedCornerShape(99.dp)).background(tvText.copy(alpha = 0.85f)))
+                                Box(Modifier.width(12.dp).height(4.dp).clip(RoundedCornerShape(99.dp)).background(tvSubtle.copy(alpha = 0.5f)))
+                                Box(Modifier.width(12.dp).height(4.dp).clip(RoundedCornerShape(99.dp)).background(tvSubtle.copy(alpha = 0.5f)))
+                            }
+                            Box(Modifier.width(18.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(tvText.copy(alpha = 0.8f)))
+                        }
+                        // Randloses ClearLogo
+                        Box(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)) {
+                            Box(Modifier.align(Alignment.BottomStart).width(54.dp).height(8.dp).clip(RoundedCornerShape(2.dp)).background(tvText))
+                        }
+                        // Reine Artwork-Poster mit Glow-Fokus
+                        Row(Modifier.fillMaxWidth().height(28.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            repeat(5) { idx ->
+                                Box(
+                                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
+                                        .background(if (idx == 0) tvPrimaryLight.copy(alpha = 0.35f) else tvPanel)
+                                        .border(if (idx == 0) 1.3.dp else 0.dp, tvPrimaryLight, RoundedCornerShape(4.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TvLabel(style.displayTitle(), 15, color = titleColor, weight = FontWeight.Bold)
+            if (selected) {
+                TvLabel(
+                    "AKTIV",
+                    10,
+                    color = if (focused) tvPrimaryDeep else tvPrimaryLight,
+                    weight = FontWeight.Bold
+                )
+            }
+        }
+        TvLabel(style.displayDescription(), 12, color = descColor, lines = 2)
     }
 }
 

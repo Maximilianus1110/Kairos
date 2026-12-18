@@ -50,11 +50,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.kairos.shared.model.MediaKind
+import de.kairos.shared.model.TvUiStyle
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private val tileShape = RoundedCornerShape(12.dp)
-private val wideTileShape = RoundedCornerShape(14.dp)
+private val tileShape = RoundedCornerShape(10.dp)
+private val wideTileShape = RoundedCornerShape(12.dp)
 private val pillShape = RoundedCornerShape(999.dp)
 
 internal enum class TvSection(val label: String, val symbol: TvSymbol) {
@@ -103,18 +104,19 @@ internal fun TvButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     primary: Boolean = false,
+    pill: Boolean = false,
     symbol: TvSymbol? = null,
     enabled: Boolean = true,
     onFocus: (Boolean) -> Unit = {},
     onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = if (pill) pillShape else RoundedCornerShape(10.dp)
     val bg = when {
         !enabled -> tvSurface.copy(alpha = 0.55f)
         focus -> tvPlayFill
         primary -> tvPlayFill.copy(alpha = 0.92f)
-        selected -> tvPrimary.copy(alpha = 0.24f)
+        selected -> tvPrimary.copy(alpha = 0.22f)
         else -> tvPanelGlass
     }
     val fg = when {
@@ -125,26 +127,15 @@ internal fun TvButton(
     }
     val borderColor = when {
         focus -> tvPrimaryLight
-        selected -> tvPrimary.copy(alpha = 0.78f)
+        selected -> tvPrimary.copy(alpha = 0.72f)
         primary -> Color.Transparent
-        else -> tvBorder.copy(alpha = 0.90f)
+        else -> tvBorder.copy(alpha = 0.85f)
     }
-    val scale by animateFloatAsState(
-        targetValue = if (focus) 1.045f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "btnScale"
-    )
-    val glowElevation by animateDpAsState(if (focus) 14.dp else 0.dp, tween(140), label = "btnGlow")
+    val scale by animateFloatAsState(if (focus) 1.035f else 1f, tween(120), label = "btnScale")
 
     Row(
         modifier
             .scale(scale)
-            .shadow(
-                elevation = glowElevation,
-                shape = shape,
-                ambientColor = tvPrimary,
-                spotColor = tvPrimaryLight
-            )
             .onFocusChanged {
                 focus = it.isFocused
                 onFocus(focus)
@@ -153,7 +144,7 @@ internal fun TvButton(
             .background(bg)
             .border(if (focus) 2.dp else 1.dp, borderColor, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 11.dp),
+            .padding(horizontal = if (pill) 20.dp else 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -170,14 +161,14 @@ internal fun TvButton(
 }
 
 /**
- * Cineastischer Vollbild-Backdrop mit weichem 550ms-Crossfade, Ambient-Halo und mehrstufigen Scrims.
+ * Vollbild-Backdrop mit weichem 500ms-Crossfade und ausgewogenen Scrims.
  */
 @Composable
 internal fun TvBackdrop(backdropUrl: String?) {
     Box(Modifier.fillMaxSize().background(tvBackground)) {
         Crossfade(
             targetState = backdropUrl,
-            animationSpec = tween(550),
+            animationSpec = tween(500),
             label = "cinemaBackdrop"
         ) { targetUrl ->
             if (!targetUrl.isNullOrBlank()) {
@@ -186,51 +177,29 @@ internal fun TvBackdrop(backdropUrl: String?) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(Color(0xFF12233E), tvBackground)
-                            )
-                        )
+                        .background(Brush.radialGradient(listOf(Color(0xFF12233E), tvBackground)))
                 )
             }
         }
-        // Dezenter Kairos-Ambient-Glow links oben
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to tvPrimaryDeep.copy(alpha = 0.20f),
-                            0.45f to Color.Transparent
-                        ),
-                        radius = 780f
-                    )
-                )
-        )
-        // Horizontaler Scrim: links tiefdunkel für perfekte Lesbarkeit, rechts leuchtendes Kino-Artwork
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
                     colorStops = arrayOf(
                         0.0f to tvBackground,
-                        0.28f to tvBackground.copy(alpha = 0.94f),
-                        0.56f to tvBackground.copy(alpha = 0.46f),
-                        0.82f to tvBackground.copy(alpha = 0.14f),
-                        1.0f to tvBackground.copy(alpha = 0.08f)
+                        0.32f to tvBackground.copy(alpha = 0.92f),
+                        0.64f to tvBackground.copy(alpha = 0.40f),
+                        1.0f to tvBackground.copy(alpha = 0.12f)
                     )
                 )
             )
         )
-        // Vertikaler Scrim: sanfte Vignette oben + sattes Fundament für die Posterreihen unten
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to tvBackground.copy(alpha = 0.32f),
-                        0.22f to tvBackground.copy(alpha = 0.12f),
-                        0.50f to tvBackground.copy(alpha = 0.44f),
-                        0.76f to tvBackground.copy(alpha = 0.92f),
+                        0.0f to tvBackground.copy(alpha = 0.22f),
+                        0.38f to tvBackground.copy(alpha = 0.30f),
+                        0.76f to tvBackground.copy(alpha = 0.94f),
                         1.0f to tvBackground
                     )
                 )
@@ -239,21 +208,103 @@ internal fun TvBackdrop(backdropUrl: String?) {
     }
 }
 
+/**
+ * Zentraler Router für die 4 wählbaren TV-Oberflächenstile.
+ */
 @Composable
 internal fun TvBrowse(
+    uiStyle: TvUiStyle,
     section: TvSection,
     shelves: List<TvShelf>,
     status: String,
     visible: Boolean,
     recentSearches: List<String>,
-    dnsMode: KairosDnsMode,
-    traktConnected: Boolean,
     resolveLogo: suspend (MediaKind, Int) -> String?,
     onSection: (TvSection) -> Unit,
     onSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
+    onQuickPlay: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit = {},
+    settings: @Composable (Modifier) -> Unit
+) {
+    when (uiStyle) {
+        TvUiStyle.CLASSIC -> TvClassicBrowse(
+            section = section,
+            shelves = shelves,
+            status = status,
+            visible = visible,
+            recentSearches = recentSearches,
+            resolveLogo = resolveLogo,
+            onSection = onSection,
+            onSearch = onSearch,
+            onClearRecentSearches = onClearRecentSearches,
+            onEntry = onEntry,
+            onLoadMoreShelf = onLoadMoreShelf,
+            settings = settings
+        )
+        TvUiStyle.SPOTLIGHT_EXPAND -> TvSpotlightExpandBrowse(
+            section = section,
+            shelves = shelves,
+            status = status,
+            visible = visible,
+            recentSearches = recentSearches,
+            resolveLogo = resolveLogo,
+            onSection = onSection,
+            onSearch = onSearch,
+            onClearRecentSearches = onClearRecentSearches,
+            onEntry = onEntry,
+            onLoadMoreShelf = onLoadMoreShelf,
+            settings = settings
+        )
+        TvUiStyle.CINEMA_CARD -> TvCinemaCardBrowse(
+            section = section,
+            shelves = shelves,
+            status = status,
+            visible = visible,
+            recentSearches = recentSearches,
+            resolveLogo = resolveLogo,
+            onSection = onSection,
+            onSearch = onSearch,
+            onClearRecentSearches = onClearRecentSearches,
+            onEntry = onEntry,
+            onQuickPlay = onQuickPlay,
+            onLoadMoreShelf = onLoadMoreShelf,
+            settings = settings
+        )
+        TvUiStyle.HORIZON -> TvHorizonBrowse(
+            section = section,
+            shelves = shelves,
+            status = status,
+            visible = visible,
+            recentSearches = recentSearches,
+            resolveLogo = resolveLogo,
+            onSection = onSection,
+            onSearch = onSearch,
+            onClearRecentSearches = onClearRecentSearches,
+            onEntry = onEntry,
+            onLoadMoreShelf = onLoadMoreShelf,
+            settings = settings
+        )
+    }
+}
+
+/**
+ * Layout 1: „Kairos Klassik“ — das aufgeräumte Arctic-Fuse-Layout + die neuen ClearLogo-Titelbanner.
+ */
+@Composable
+private fun TvClassicBrowse(
+    section: TvSection,
+    shelves: List<TvShelf>,
+    status: String,
+    visible: Boolean,
+    recentSearches: List<String>,
+    resolveLogo: suspend (MediaKind, Int) -> String?,
+    onSection: (TvSection) -> Unit,
+    onSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
+    onEntry: (TvCardItem) -> Unit,
+    onLoadMoreShelf: (String) -> Unit,
     settings: @Composable (Modifier) -> Unit
 ) {
     val rail = remember { FocusRequester() }
@@ -267,7 +318,6 @@ internal fun TvBrowse(
     val hasHero = section in setOf(TvSection.HOME, TvSection.MOVIES, TvSection.SERIES) && hero != null
     val shelvesState = rememberLazyListState()
 
-    // ClearLogo für den aktuell fokussierten Hero-Titel (gecached)
     val logoCache = remember { mutableStateMapOf<String, String?>() }
     val heroLogoKey = hero?.takeIf { it.tmdbId != null }?.let { "${it.kind.routeValue}:${it.tmdbId}" }
     LaunchedEffect(heroLogoKey) {
@@ -293,20 +343,20 @@ internal fun TvBrowse(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().focusProperties { canFocus = visible }) {
-        val heroHeight = (maxHeight * 0.45f).coerceIn(176.dp, 268.dp)
+        val heroHeight = (maxHeight * 0.43f).coerceIn(160.dp, 256.dp)
         TvBackdrop(if (hasHero) (hero?.backdropUrl ?: hero?.posterUrl) else null)
 
-        Row(Modifier.fillMaxSize().padding(start = 82.dp)) {
+        Row(Modifier.fillMaxSize().padding(start = 76.dp)) {
             val body = Modifier.fillMaxHeight().weight(1f)
             if (section == TvSection.SETTINGS) {
-                settings(body.padding(start = 24.dp, end = 34.dp, top = 26.dp).focusRequester(content))
+                settings(body.padding(start = 26.dp, end = 34.dp, top = 28.dp).focusRequester(content))
             } else {
-                Column(body.padding(top = 20.dp, start = 26.dp)) {
+                Column(body.padding(top = 22.dp, start = 24.dp)) {
                     if (section == TvSection.SEARCH) {
                         SearchHeader(
                             query = query,
                             recentSearches = recentSearches,
-                            rail = rail,
+                            leftFocus = rail,
                             content = content,
                             onQueryChange = { query = it },
                             onSubmit = { term ->
@@ -316,20 +366,17 @@ internal fun TvBrowse(
                             onClearRecent = onClearRecentSearches
                         )
                     } else if (hasHero) {
-                        HeroSpotlight(
-                            hero = hero!!,
-                            logoUrl = activeHeroLogo,
-                            heroHeight = heroHeight
-                        )
+                        ClassicHeroSpotlight(hero!!, activeHeroLogo, heroHeight)
                     } else {
-                        Column(
-                            Modifier.padding(bottom = 16.dp, end = 34.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            Modifier.padding(bottom = 14.dp, end = 32.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            TvLabel(section.label, 34, weight = FontWeight.Bold)
+                            TvLabel(section.label, 32, weight = FontWeight.Bold)
                             if (section == TvSection.LIBRARY) {
                                 TvLabel(
-                                    "Merkliste, Weiterschauen & Verlauf · OK für Details oder direkte Fortsetzung",
+                                    "Merkliste & Verlauf · OK für Details oder Fortsetzen",
                                     14,
                                     color = tvSubtle
                                 )
@@ -343,8 +390,8 @@ internal fun TvBrowse(
 
                     LazyColumn(
                         state = shelvesState,
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp)
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        contentPadding = PaddingValues(bottom = 28.dp)
                     ) {
                         itemsIndexed(displayShelves, key = { _, shelf -> shelf.id }) { row, shelf ->
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -352,21 +399,13 @@ internal fun TvBrowse(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    // Dezenter Marken-Akzentbalken vor dem Reihentitel
-                                    Box(
-                                        Modifier
-                                            .width(3.dp)
-                                            .height(17.dp)
-                                            .clip(pillShape)
-                                            .background(tvProgressGradient)
-                                    )
                                     TvLabel(shelf.title, 20, weight = FontWeight.Bold)
-                                    TvLabel("${shelf.entries.size}", 12, color = tvSubtle)
+                                    TvLabel("${shelf.entries.size}", 13, color = tvSubtle)
                                 }
                                 LazyRow(
                                     Modifier.focusGroup(),
-                                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                                    contentPadding = PaddingValues(start = 6.dp, end = 42.dp, top = 8.dp, bottom = 10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    contentPadding = PaddingValues(start = 4.dp, end = 36.dp, top = 6.dp, bottom = 6.dp)
                                 ) {
                                     itemsIndexed(shelf.entries, key = { _, entry -> "${shelf.id}:${entry.key}" }) { index, entry ->
                                         val key = "${section.name}/${shelf.id}/${entry.key}"
@@ -379,6 +418,8 @@ internal fun TvBrowse(
                                         EntryTile(
                                             entry = entry,
                                             wide = shelf.wide,
+                                            minimalArtworkOnly = false,
+                                            classicCalm = true,
                                             modifier = Modifier
                                                 .then(if (first) Modifier.focusRequester(content) else Modifier)
                                                 .focusRequester(request)
@@ -401,18 +442,6 @@ internal fun TvBrowse(
             }
         }
 
-        // Ambient Statusleiste oben rechts (Uhrzeit, DoH-Schutz & Trakt-Status)
-        if (section != TvSection.SEARCH) {
-            AmbientStatusBar(
-                dnsMode = dnsMode,
-                traktConnected = traktConnected,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 20.dp, end = 34.dp)
-            )
-        }
-
-        // Schwebende Frosted-Obsidian-Seitenleiste
         ArcticRail(
             section = section,
             rail = rail,
@@ -424,145 +453,99 @@ internal fun TvBrowse(
 }
 
 @Composable
-private fun AmbientStatusBar(
-    dnsMode: KairosDnsMode,
-    traktConnected: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val clock = rememberLiveClock()
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (traktConnected) {
-            TvGlassPill(
-                text = "Trakt",
-                symbol = TvSymbol.CHECK,
-                symbolColor = tvSuccess,
-                textColor = tvMuted
-            )
-        }
-        if (dnsMode != KairosDnsMode.SYSTEM) {
-            val shortDns = when (dnsMode) {
-                KairosDnsMode.CLOUDFLARE -> "DoH 1.1.1.1"
-                KairosDnsMode.QUAD9 -> "DoH 9.9.9.9"
-                KairosDnsMode.GOOGLE -> "DoH 8.8.8.8"
-                KairosDnsMode.SYSTEM -> "System"
-            }
-            TvGlassPill(
-                text = shortDns,
-                symbol = TvSymbol.SHIELD,
-                symbolColor = tvPrimaryLight,
-                textColor = tvMuted
-            )
-        }
-        TvGlassPill(
-            text = clock,
-            symbol = TvSymbol.CLOCK,
-            symbolColor = tvSubtle,
-            textColor = tvText
-        )
-    }
-}
-
-@Composable
-private fun HeroSpotlight(
-    hero: TvCardItem,
-    logoUrl: String?,
-    heroHeight: Dp
-) {
+private fun ClassicHeroSpotlight(hero: TvCardItem, logoUrl: String?, heroHeight: Dp) {
     Column(
         Modifier
             .fillMaxWidth()
             .height(heroHeight)
-            .padding(end = 180.dp, bottom = 14.dp),
+            .padding(end = 36.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.Bottom
     ) {
-        // Filmlogo oder Display-Titel mit sanftem Übergang
         Crossfade(
             targetState = Triple(hero.key, hero.title, logoUrl),
-            animationSpec = tween(320),
-            label = "heroTitleCrossfade"
+            animationSpec = tween(300),
+            label = "classicLogoCrossfade"
         ) { (_, title, logo) ->
             TvTitleOrLogo(
                 title = title,
                 logoUrl = logo,
-                maxLogoWidth = 370.dp,
-                maxLogoHeight = 88.dp,
-                fallbackSize = 42,
-                maxTitleWidth = 600.dp
+                maxLogoWidth = 360.dp,
+                maxLogoHeight = 84.dp,
+                fallbackSize = 40,
+                maxTitleWidth = 580.dp
             )
         }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Metadaten-Pill-Leiste
+        Spacer(Modifier.height(8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TvGlassPill(
-                text = if (hero.kind == MediaKind.SERIES) "SERIE" else "FILM",
-                accent = true,
-                textColor = tvPrimaryLight
-            )
+            Box(
+                Modifier
+                    .clip(pillShape)
+                    .background(tvPrimary.copy(alpha = 0.22f))
+                    .border(1.dp, tvPrimary.copy(alpha = 0.55f), pillShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            ) {
+                TvLabel(
+                    text = if (hero.kind == MediaKind.SERIES) "SERIE" else "FILM",
+                    size = 11,
+                    color = tvPrimaryLight,
+                    weight = FontWeight.Bold
+                )
+            }
             if (hero.voteAverage >= 0.5) {
-                TvGlassPill(
-                    text = String.format(Locale.GERMAN, "%.1f", hero.voteAverage),
-                    symbol = TvSymbol.STAR,
-                    symbolColor = tvWarning,
-                    textColor = tvText
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ArcticIcon(TvSymbol.STAR, color = tvWarning, size = 12)
+                    TvLabel(
+                        String.format(Locale.GERMAN, "%.1f", hero.voteAverage),
+                        size = 13,
+                        color = tvText,
+                        weight = FontWeight.Bold
+                    )
+                }
             }
-            if (hero.year.isNotBlank()) {
-                TvGlassPill(text = hero.year, textColor = tvMuted)
-            }
-            hero.genres.take(2).forEach { genre ->
-                TvGlassPill(text = genre, textColor = tvMuted)
-            }
-            if (hero.progress != null && hero.progress > 0.02f) {
-                val pct = (hero.progress * 100).toInt().coerceIn(1, 99)
-                TvGlassPill(
-                    text = "Fortsetzen · $pct %",
-                    symbol = TvSymbol.PLAY,
-                    symbolColor = tvPrimaryLight,
-                    accent = true
-                )
-            } else if (hero.subtitle != null && hero.subtitle.isNotBlank() && hero.subtitle != hero.year) {
-                TvLabel(hero.subtitle, 13, color = tvMuted, modifier = Modifier.padding(start = 4.dp))
+            val meta = listOfNotNull(
+                hero.year.takeIf(String::isNotBlank),
+                hero.genres.take(2).joinToString(", ").takeIf(String::isNotBlank),
+                hero.subtitle?.takeIf { it.isNotBlank() && it != hero.year }
+            ).joinToString("  ·  ")
+            if (meta.isNotBlank()) {
+                TvLabel(meta, 14, color = tvMuted)
             }
         }
-
         if (hero.overview.isNotBlank()) {
             TvLabel(
                 text = hero.overview,
                 size = 15,
-                modifier = Modifier.widthIn(max = 570.dp).padding(top = 10.dp),
+                modifier = Modifier.widthIn(max = 540.dp).padding(top = 8.dp),
                 color = tvMuted,
-                lines = 2
+                lines = 3
             )
         }
     }
 }
 
 @Composable
-private fun SearchHeader(
+internal fun SearchHeader(
     query: String,
     recentSearches: List<String>,
-    rail: FocusRequester,
     content: FocusRequester,
+    leftFocus: FocusRequester? = null,
+    upFocus: FocusRequester? = null,
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onClearRecent: () -> Unit
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(end = 34.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxWidth().padding(end = 32.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        TvLabel("Suche", 32, weight = FontWeight.Bold)
         var focus by remember { mutableStateOf(false) }
-        val shape = RoundedCornerShape(12.dp)
+        val shape = RoundedCornerShape(10.dp)
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -574,12 +557,15 @@ private fun SearchHeader(
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(content)
-                    .focusProperties { left = rail }
+                    .focusProperties {
+                        if (leftFocus != null) left = leftFocus
+                        if (upFocus != null) up = upFocus
+                    }
                     .onFocusChanged { focus = it.isFocused }
                     .clip(shape)
-                    .background(tvSurfaceGlass)
+                    .background(tvSurface)
                     .border(if (focus) 2.dp else 1.dp, if (focus) tvPrimaryLight else tvBorder, shape)
-                    .padding(horizontal = 18.dp, vertical = 13.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 singleLine = true,
                 textStyle = TextStyle(color = tvText, fontSize = 17.sp, fontFamily = ArcticTypeface),
                 cursorBrush = SolidColor(tvPrimaryLight),
@@ -588,9 +574,9 @@ private fun SearchHeader(
                 decorationBox = { input ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ArcticIcon(TvSymbol.SEARCH, color = if (focus) tvPrimaryLight else tvSubtle, size = 16)
+                        ArcticIcon(TvSymbol.SEARCH, color = if (focus) tvPrimaryLight else tvSubtle, size = 15)
                         Box(Modifier.weight(1f)) {
                             if (query.isBlank()) {
                                 TvLabel("Filme, Serien oder Anime suchen …", 16, color = tvSubtle)
@@ -616,8 +602,9 @@ private fun SearchHeader(
                 itemsIndexed(recentSearches) { idx, term ->
                     TvButton(
                         text = term,
-                        modifier = Modifier.focusProperties { if (idx == 0) left = rail },
-                        symbol = TvSymbol.HISTORY,
+                        modifier = Modifier.focusProperties {
+                            if (idx == 0 && leftFocus != null) left = leftFocus
+                        },
                         onClick = { onSubmit(term) }
                     )
                 }
@@ -638,12 +625,8 @@ private fun ArcticRail(
     onSection: (TvSection) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val railWidth by animateDpAsState(
-        targetValue = if (expanded) 226.dp else 82.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "railWidth"
-    )
-    Row(
+    val railWidth by animateDpAsState(if (expanded) 212.dp else 76.dp, tween(170), label = "rail")
+    Column(
         modifier
             .width(railWidth)
             .fillMaxHeight()
@@ -653,132 +636,83 @@ private fun ArcticRail(
                 Brush.horizontalGradient(
                     listOf(
                         tvBackground,
-                        tvBackground.copy(alpha = 0.97f),
-                        if (expanded) tvSurface.copy(alpha = 0.94f) else tvBackground.copy(alpha = 0.28f)
+                        tvBackground.copy(alpha = 0.96f),
+                        tvBackground.copy(alpha = if (expanded) 0.92f else 0.18f)
                     )
                 )
             )
+            .padding(start = 14.dp, end = 12.dp, top = 22.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Column(
+        Row(
             Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(start = 15.dp, end = 12.dp, top = 24.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .height(44.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Marken-Header mit facettiertem Play-Logo
-            Row(
-                Modifier
-                    .height(48.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tvPrimary.copy(alpha = 0.14f))
-                        .border(1.dp, tvPrimary.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_kairos_logo),
-                        contentDescription = "Kairos",
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                if (expanded) {
-                    Column {
-                        TvLabel("KAIROS", 21, weight = FontWeight.Bold, color = tvText)
-                        TvLabel("PREMIUM TV", 10, color = tvPrimaryLight, weight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            TvSection.entries.forEach { destination ->
-                val selected = section == destination
-                var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(12.dp)
-                val color = when {
-                    focused -> tvOnPlay
-                    selected -> tvPrimaryLight
-                    else -> tvMuted
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .then(if (selected) Modifier.focusRequester(rail) else Modifier)
-                        .onFocusChanged { focused = it.isFocused }
-                        .onPreviewKeyEvent {
-                            if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) focusContent()
-                            else false
-                        }
-                        .clip(shape)
-                        .background(
-                            when {
-                                focused -> tvPlayFill
-                                selected -> tvPrimary.copy(alpha = 0.18f)
-                                else -> Color.Transparent
-                            }
-                        )
-                        .border(
-                            width = if (focused || selected) 1.dp else 0.dp,
-                            color = when {
-                                focused -> tvPrimaryLight
-                                selected -> tvPrimary.copy(alpha = 0.50f)
-                                else -> Color.Transparent
-                            },
-                            shape = shape
-                        )
-                        .semantics { contentDescription = destination.label }
-                        .clickable(role = Role.Button) { onSection(destination) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Aktiver vertikaler Leuchtindikator links
-                    Box(
-                        Modifier
-                            .padding(start = 3.dp)
-                            .width(3.dp)
-                            .height(if (selected || focused) 22.dp else 0.dp)
-                            .clip(pillShape)
-                            .background(if (focused) tvPrimaryDeep else tvPrimaryLight)
-                    )
-                    Box(Modifier.width(46.dp), contentAlignment = Alignment.Center) {
-                        ArcticIcon(destination.symbol, color = color, size = 17)
-                    }
-                    if (expanded) {
-                        TvLabel(
-                            text = destination.label,
-                            size = 15,
-                            color = color,
-                            weight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
+            Image(
+                painter = painterResource(R.drawable.ic_kairos_logo),
+                contentDescription = "Kairos",
+                modifier = Modifier.size(30.dp)
+            )
             if (expanded) {
-                TvLabel(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    size = 11,
-                    color = tvSubtle,
-                    modifier = Modifier.padding(start = 12.dp)
-                )
+                TvLabel("KAIROS", 22, weight = FontWeight.Bold, color = tvText)
             }
         }
-        // Feine Glaskante rechts bei geöffneter Seitenleiste
-        if (expanded) {
-            Box(
+        Spacer(Modifier.height(10.dp))
+        TvSection.entries.forEach { destination ->
+            val selected = section == destination
+            var focused by remember { mutableStateOf(false) }
+            val shape = RoundedCornerShape(10.dp)
+            val color = when {
+                focused -> tvOnPlay
+                selected -> tvPrimaryLight
+                else -> tvMuted
+            }
+            Row(
                 Modifier
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(tvBorder.copy(alpha = 0.65f))
-            )
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .then(if (selected) Modifier.focusRequester(rail) else Modifier)
+                    .onFocusChanged { focused = it.isFocused }
+                    .onPreviewKeyEvent {
+                        if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) focusContent()
+                        else false
+                    }
+                    .clip(shape)
+                    .background(
+                        when {
+                            focused -> tvPlayFill
+                            selected -> tvPrimary.copy(alpha = 0.18f)
+                            else -> Color.Transparent
+                        }
+                    )
+                    .border(
+                        width = if (focused || selected) 1.dp else 0.dp,
+                        color = when {
+                            focused -> tvPrimaryLight
+                            selected -> tvPrimary.copy(alpha = 0.45f)
+                            else -> Color.Transparent
+                        },
+                        shape = shape
+                    )
+                    .semantics { contentDescription = destination.label }
+                    .clickable(role = Role.Button) { onSection(destination) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
+                    ArcticIcon(destination.symbol, color = color, size = 17)
+                }
+                if (expanded) {
+                    TvLabel(
+                        text = destination.label,
+                        size = 15,
+                        color = color,
+                        weight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
         }
     }
 }
@@ -788,20 +722,32 @@ internal fun EntryTile(
     entry: TvCardItem,
     wide: Boolean,
     modifier: Modifier,
+    minimalArtworkOnly: Boolean = false,
+    classicCalm: Boolean = true,
     onFocused: () -> Unit = {},
     onClick: () -> Unit
 ) {
     var focus by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focus) 1.07f else 1f,
+        targetValue = if (focus) (if (classicCalm) 1.05f else 1.07f) else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
         label = "tileScale"
     )
-    val glow by animateDpAsState(if (focus) 18.dp else 0.dp, tween(150), label = "tileGlow")
-    val shape = if (wide) wideTileShape else tileShape
+    val glow by animateDpAsState(if (focus && !classicCalm) 18.dp else 0.dp, tween(140), label = "tileGlow")
+    val shape = if (minimalArtworkOnly) RoundedCornerShape(14.dp) else if (wide) wideTileShape else tileShape
     val image = if (wide) entry.backdropUrl ?: entry.posterUrl else entry.posterUrl ?: entry.backdropUrl
-    val width = if (wide) 256.dp else 132.dp
-    val height = if (wide) 144.dp else 198.dp
+    val width = when {
+        wide && classicCalm -> 228.dp
+        wide -> 252.dp
+        minimalArtworkOnly -> 136.dp
+        else -> 124.dp
+    }
+    val height = when {
+        wide && classicCalm -> 128.dp
+        wide -> 142.dp
+        minimalArtworkOnly -> 202.dp
+        else -> 184.dp
+    }
 
     Column(
         modifier
@@ -811,7 +757,7 @@ internal fun EntryTile(
                 if (focus) onFocused()
             }
             .clickable(role = Role.Button, onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             Modifier
@@ -833,104 +779,41 @@ internal fun EntryTile(
                     if (entry.kind == MediaKind.MOVIE) TvSymbol.MOVIE else TvSymbol.SERIES,
                     tvSubtle,
                     Modifier.align(Alignment.Center),
-                    size = 26
+                    size = 24
                 )
             } else {
                 TvArtwork(image, Modifier.fillMaxSize(), wide = wide)
             }
 
-            if (wide) {
-                // Kino-Scrim + Play-Badge + In-Card-Metadaten auf 16:9-Karten (Weiterschauen / Episoden)
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.42f to Color.Transparent,
-                                    1.0f to tvBackground.copy(alpha = 0.94f)
-                                )
-                            )
-                        )
-                )
-                // Gläserner Play-Kreis oben rechts
-                Box(
+            // Rating-Pill auf Postern (nicht bei purem Horizon-Artwork)
+            if (!wide && !minimalArtworkOnly && entry.voteAverage >= 0.5) {
+                Row(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (focus) tvPlayFill else tvSurfaceGlass)
-                        .border(1.dp, if (focus) tvPrimaryLight else tvBorderLight, CircleShape),
-                    contentAlignment = Alignment.Center
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(tvBackground.copy(alpha = 0.80f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    ArcticIcon(
-                        TvSymbol.PLAY,
-                        color = if (focus) tvOnPlay else tvText,
-                        size = 11
-                    )
-                }
-                Column(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
+                    ArcticIcon(TvSymbol.STAR, color = tvWarning, size = 10)
                     TvLabel(
-                        text = entry.title,
-                        size = 14,
+                        String.format(Locale.GERMAN, "%.1f", entry.voteAverage),
+                        size = 11,
                         color = tvText,
                         weight = FontWeight.Bold
                     )
-                    entry.subtitle?.takeIf(String::isNotBlank)?.let {
-                        TvLabel(it, 11, color = tvPrimaryLight, weight = FontWeight.Medium)
-                    }
-                }
-            } else {
-                // Dezente untere Schattenkante + Rating-Pill oben rechts auf 2:3-Postern
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, tvBackground.copy(alpha = 0.58f))
-                            )
-                        )
-                )
-                if (entry.voteAverage >= 0.5) {
-                    Row(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(7.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(tvBackground.copy(alpha = 0.82f))
-                            .border(0.8.dp, tvBorder, RoundedCornerShape(7.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        ArcticIcon(TvSymbol.STAR, color = tvWarning, size = 10)
-                        TvLabel(
-                            String.format(Locale.GERMAN, "%.1f", entry.voteAverage),
-                            size = 11,
-                            color = tvText,
-                            weight = FontWeight.Bold
-                        )
-                    }
                 }
             }
 
-            // Gesehen-Haken oben links
+            // Gesehen-Haken
             if (entry.seen) {
                 Box(
                     Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .size(24.dp)
+                        .padding(6.dp)
+                        .size(22.dp)
                         .clip(CircleShape)
                         .background(tvSuccess),
                     contentAlignment = Alignment.Center
@@ -939,14 +822,14 @@ internal fun EntryTile(
                 }
             }
 
-            // Leuchtender Fortschrittsbalken am unteren Rand
+            // Fortschrittsbalken
             entry.progress?.takeIf { it > 0.01f }?.let { progress ->
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(4.dp)
-                        .background(tvBackground.copy(alpha = 0.85f))
+                        .background(tvBackground.copy(alpha = 0.88f))
                 ) {
                     Box(
                         Modifier
@@ -957,30 +840,27 @@ internal fun EntryTile(
                 }
             }
 
-            // Doppel-Fokusrahmen (weißer Innenrahmen bei Fokus, feine Glaskontur sonst)
+            // Fokusrahmen
             Box(
                 Modifier
                     .fillMaxSize()
                     .border(
                         width = if (focus) 2.5.dp else 1.dp,
-                        color = if (focus) tvPlayFill else tvBorder.copy(alpha = 0.42f),
+                        color = if (focus) tvPlayFill else tvBorder.copy(alpha = 0.35f),
                         shape = shape
                     )
             )
         }
 
-        // Bei 2:3-Postern stehen Titel + Jahr unter der Karte (bei 16:9 bereits im Artwork integriert)
-        if (!wide) {
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                TvLabel(
-                    text = entry.title,
-                    size = 13,
-                    color = if (focus) tvText else tvMuted,
-                    weight = if (focus) FontWeight.Bold else FontWeight.Medium
-                )
-                entry.subtitle?.takeIf(String::isNotBlank)?.let {
-                    TvLabel(it, 11, color = if (focus) tvPrimaryLight else tvSubtle)
-                }
+        if (!minimalArtworkOnly) {
+            TvLabel(
+                text = entry.title,
+                size = 13,
+                color = if (focus) tvText else tvMuted,
+                weight = if (focus) FontWeight.Bold else FontWeight.Medium
+            )
+            entry.subtitle?.takeIf(String::isNotBlank)?.let {
+                TvLabel(it, 11, color = tvSubtle)
             }
         }
     }
@@ -1005,62 +885,42 @@ internal fun TvSetupScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF142848), tvBackground)
-                )
-            ),
+            .background(Brush.radialGradient(listOf(Color(0xFF142848), tvBackground))),
         contentAlignment = Alignment.Center
     ) {
         Column(
             Modifier
-                .widthIn(max = 660.dp)
+                .widthIn(max = 640.dp)
                 .fillMaxWidth(0.78f)
-                .shadow(24.dp, RoundedCornerShape(22.dp), ambientColor = tvPrimary, spotColor = tvPrimaryDeep)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(tvSurface.copy(alpha = 0.96f))
-                .border(1.dp, tvBorder, RoundedCornerShape(22.dp))
-                .padding(34.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .border(1.dp, tvBorder, RoundedCornerShape(20.dp))
+                .padding(32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(tvPrimary.copy(alpha = 0.16f))
-                        .border(1.dp, tvPrimary.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_kairos_logo),
-                        contentDescription = "Kairos",
-                        modifier = Modifier.size(34.dp)
-                    )
+                Image(
+                    painter = painterResource(R.drawable.ic_kairos_logo),
+                    contentDescription = "Kairos",
+                    modifier = Modifier.size(44.dp)
+                )
+                Column {
+                    TvLabel("Willkommen bei Kairos TV", 28, weight = FontWeight.Bold)
+                    TvLabel("Einmalige Einrichtung für den TMDB-Katalog", 14, color = tvMuted)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TvLabel("Willkommen bei Kairos TV", 30, weight = FontWeight.Bold)
-                    TvLabel("Deine Streaming-Welt. Ohne Grenzen.", 14, color = tvPrimaryLight, weight = FontWeight.Medium)
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvGlassPill("1. TMDB API-Token", accent = true)
-                TvGlassPill("2. Lokal verschlüsselt")
-                TvGlassPill("3. Direkt streamen")
             }
 
             TvLabel(
-                "Gib einmalig deinen kostenlosen TMDB API Read Access Token (v4) oder v3 API-Key ein. Der Token verlässt dieses Gerät nie.",
+                "Gib deinen kostenlosen TMDB API Read Access Token (v4) oder v3 API-Key ein. Der Token wird ausschließlich verschlüsselt auf diesem Gerät gespeichert.",
                 size = 15,
                 color = tvMuted,
                 lines = 3
             )
 
-            val fieldShape = RoundedCornerShape(12.dp)
+            val fieldShape = RoundedCornerShape(10.dp)
             BasicTextField(
                 value = token,
                 onValueChange = {
@@ -1074,7 +934,7 @@ internal fun TvSetupScreen(
                     .clip(fieldShape)
                     .background(tvBackground)
                     .border(if (inputFocused) 2.dp else 1.dp, if (inputFocused) tvPrimaryLight else tvBorder, fieldShape)
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 singleLine = true,
                 textStyle = TextStyle(color = tvText, fontSize = 16.sp, fontFamily = ArcticTypeface),
                 cursorBrush = SolidColor(tvPrimaryLight),
@@ -1094,7 +954,7 @@ internal fun TvSetupScreen(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TvButton(

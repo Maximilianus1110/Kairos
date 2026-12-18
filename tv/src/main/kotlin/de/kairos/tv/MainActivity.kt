@@ -732,13 +732,12 @@ private fun MainActivity.TvExperience(
 
     Box(Modifier.fillMaxSize()) {
         TvBrowse(
+            uiStyle = settings.tvUiStyle,
             section = section,
             shelves = shelves,
             status = browseStatus,
             visible = detailStack.isEmpty() && playing == null && sourcePicker == null,
             recentSearches = settings.recentSearches,
-            dnsMode = settings.dnsMode,
-            traktConnected = traktConnected,
             resolveLogo = { kind, id -> tmdb.logoUrl(kind, id) },
             onSection = { destination ->
                 resolveJob?.cancel()
@@ -753,6 +752,19 @@ private fun MainActivity.TvExperience(
             onEntry = { card ->
                 resolveJob?.cancel()
                 detailStack = listOf(card)
+            },
+            onQuickPlay = { card ->
+                resolveJob?.cancel()
+                detailStack = listOf(card)
+                val id = card.tmdbId
+                if (id != null && card.kind == MediaKind.MOVIE) {
+                    scope.launch {
+                        val loaded = runCatching { tmdb.details(card.kind, id) }.getOrNull()
+                        if (loaded != null) {
+                            startPlayback(loaded, episode = null, seasonEpisodes = emptyList(), fromStart = false)
+                        }
+                    }
+                }
             },
             onLoadMoreShelf = ::loadMoreForShelf,
             settings = { modifier ->
@@ -773,6 +785,7 @@ private fun MainActivity.TvExperience(
 
         activeCard?.let { card ->
             TvDetailsScreen(
+                uiStyle = settings.tvUiStyle,
                 fallbackCard = card,
                 details = activeDetails,
                 logoUrl = activeDetailsLogo,

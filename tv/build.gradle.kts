@@ -24,8 +24,8 @@ android {
         applicationId = "de.kairos.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.4.0"
+        versionCode = 11
+        versionName = "0.5.0"
         buildConfigField("String", "DEV_TMDB_TOKEN", "\"$devTmdbToken\"")
     }
     buildFeatures {

@@ -34,6 +34,7 @@ import java.util.Locale
 
 @Composable
 internal fun TvDetailsScreen(
+    uiStyle: TvUiStyle,
     fallbackCard: TvCardItem,
     details: TmdbDetails?,
     logoUrl: String?,
@@ -60,11 +61,13 @@ internal fun TvDetailsScreen(
 
     val activeTitle = details?.title ?: fallbackCard.title
     val activeKind = details?.kind ?: fallbackCard.kind
-    val activeBackdrop = details?.backdropUrl ?: fallbackCard.backdropUrl ?: details?.posterUrl ?: fallbackCard.posterUrl
+    val activePoster = details?.posterUrl ?: fallbackCard.posterUrl
+    val activeBackdrop = details?.backdropUrl ?: fallbackCard.backdropUrl ?: activePoster
     val activeYear = details?.year?.takeIf(String::isNotBlank) ?: fallbackCard.year
     val activeOverview = details?.overview?.takeIf(String::isNotBlank) ?: fallbackCard.overview
     val activeRating = (details?.voteAverage ?: fallbackCard.voteAverage).takeIf { it > 0.0 }
     val primaryTrailer = details?.trailers?.firstOrNull()
+    val useModernPosterHeader = uiStyle != TvUiStyle.CLASSIC
 
     val libItem = details?.toLibraryItem() ?: fallbackCard.libraryItem
     val savedInWatchlist = libItem != null && library.contains(libItem)
@@ -100,77 +103,202 @@ internal fun TvDetailsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 52.dp, end = 52.dp, top = 36.dp, bottom = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 34.dp, bottom = 46.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Cineastische Kopfzeile mit ClearLogo, Glas-Pills und Handlung
-            item("header") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvTitleOrLogo(
-                        title = activeTitle,
-                        logoUrl = logoUrl,
-                        maxLogoWidth = 400.dp,
-                        maxLogoHeight = 104.dp,
-                        fallbackSize = 46,
-                        maxTitleWidth = 760.dp
-                    )
-
+            if (useModernPosterHeader) {
+                // Interstellar-inspirierter 3-Spalten-Kinoheader (Poster links · ClearLogo & Handlung Mitte · Rating & Cast rechts)
+                item("modern_header") {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        TvGlassPill(
-                            text = if (activeKind == MediaKind.SERIES) "SERIE" else "FILM",
-                            accent = true,
-                            textColor = tvPrimaryLight
-                        )
-                        details?.certification?.takeIf(String::isNotBlank)?.let { cert ->
-                            TvGlassPill(text = cert, textColor = tvText)
+                        // Linkes 2:3-Poster
+                        Box(
+                            Modifier
+                                .width(164.dp)
+                                .height(246.dp)
+                                .shadow(20.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(tvSurface)
+                                .border(1.dp, tvBorder.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                        ) {
+                            TvArtwork(activePoster, Modifier.fillMaxSize())
                         }
-                        if (activeRating != null) {
-                            TvGlassPill(
-                                text = String.format(Locale.GERMAN, "%.1f", activeRating),
-                                symbol = TvSymbol.STAR,
-                                symbolColor = tvWarning,
-                                textColor = tvText
+
+                        // Mitte: Genre-Pills, ClearLogo, Metadaten & Handlung
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TvGlassPill(
+                                    text = if (activeKind == MediaKind.SERIES) "Serie" else "Film",
+                                    accent = true,
+                                    textColor = tvPrimaryLight
+                                )
+                                details?.genres?.take(3)?.forEach { genre ->
+                                    TvGlassPill(text = genre, textColor = tvText)
+                                }
+                            }
+                            TvTitleOrLogo(
+                                title = activeTitle,
+                                logoUrl = logoUrl,
+                                maxLogoWidth = 360.dp,
+                                maxLogoHeight = 86.dp,
+                                fallbackSize = 42,
+                                maxTitleWidth = 520.dp
+                            )
+                            val metaLine = listOfNotNull(
+                                activeYear.takeIf(String::isNotBlank),
+                                details?.certification?.takeIf(String::isNotBlank),
+                                PlayerFormatters.formatRuntimeMinutes(details?.runtimeMinutes)
+                            ).joinToString("  •  ")
+                            if (metaLine.isNotBlank()) {
+                                TvLabel(metaLine, 14, color = tvMuted, weight = FontWeight.Medium)
+                            }
+                            details?.tagline?.takeIf(String::isNotBlank)?.let { tagline ->
+                                TvLabel("„$tagline“", 14, color = tvPrimaryLight)
+                            }
+                            if (activeOverview.isNotBlank()) {
+                                TvLabel(activeOverview, 15, color = tvMuted, lines = 4)
+                            }
+                        }
+
+                        // Rechts: Große Bewertung (8,7 /10) + kompakte Regie- & Cast-Glasbox
+                        Column(
+                            Modifier.width(228.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (activeRating != null) {
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    TvLabel(
+                                        String.format(Locale.GERMAN, "%.1f", activeRating),
+                                        size = 38,
+                                        color = if (activeRating >= 7.0) tvSuccess else tvWarning,
+                                        weight = FontWeight.Bold
+                                    )
+                                    TvLabel(
+                                        " / 10",
+                                        size = 16,
+                                        color = tvMuted,
+                                        modifier = Modifier.padding(bottom = 5.dp)
+                                    )
+                                }
+                            }
+                            if (details != null && (details.directors.isNotEmpty() || details.cast.isNotEmpty())) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(tvSurfaceGlass)
+                                        .border(1.dp, tvBorder.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    details.directors.firstOrNull()?.let { director ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            TvLabel("REGIE", 10, color = tvSubtle, weight = FontWeight.Bold)
+                                            TvLabel(director, 13, color = tvText, weight = FontWeight.Medium)
+                                        }
+                                    }
+                                    if (details.cast.isNotEmpty()) {
+                                        TvLabel("BESETZUNG", 10, color = tvSubtle, weight = FontWeight.Bold)
+                                        details.cast.take(3).forEach { member ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .size(26.dp)
+                                                        .clip(CircleShape)
+                                                        .background(tvPanel)
+                                                ) {
+                                                    TvArtwork(member.profileUrl, Modifier.fillMaxSize())
+                                                }
+                                                TvLabel(member.name, 12, color = tvText)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Klassischer, aufgeräumter Header mit neuem ClearLogo-Banner
+                item("classic_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvTitleOrLogo(
+                            title = activeTitle,
+                            logoUrl = logoUrl,
+                            maxLogoWidth = 380.dp,
+                            maxLogoHeight = 96.dp,
+                            fallbackSize = 44,
+                            maxTitleWidth = 740.dp
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(tvPrimary.copy(alpha = 0.22f))
+                                    .border(1.dp, tvPrimary.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                TvLabel(
+                                    if (activeKind == MediaKind.SERIES) "SERIE" else "FILM",
+                                    size = 11,
+                                    color = tvPrimaryLight,
+                                    weight = FontWeight.Bold
+                                )
+                            }
+                            details?.certification?.takeIf(String::isNotBlank)?.let { cert ->
+                                TvLabel(cert, 13, color = tvText, weight = FontWeight.Bold)
+                            }
+                            if (activeRating != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    ArcticIcon(TvSymbol.STAR, color = tvWarning, size = 12)
+                                    TvLabel(
+                                        String.format(Locale.GERMAN, "%.1f", activeRating),
+                                        size = 14,
+                                        weight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            val meta = listOfNotNull(
+                                activeYear.takeIf(String::isNotBlank),
+                                PlayerFormatters.formatRuntimeMinutes(details?.runtimeMinutes),
+                                details?.genres?.take(3)?.joinToString(", ")?.takeIf(String::isNotBlank)
+                            ).joinToString("  ·  ")
+                            if (meta.isNotBlank()) {
+                                TvLabel(meta, 14, color = tvMuted)
+                            }
+                        }
+                        if (activeOverview.isNotBlank()) {
+                            TvLabel(
+                                text = activeOverview,
+                                size = 16,
+                                modifier = Modifier.widthIn(max = 680.dp),
+                                color = tvMuted,
+                                lines = 4
                             )
                         }
-                        if (activeYear.isNotBlank()) {
-                            TvGlassPill(text = activeYear, textColor = tvMuted)
+                        details?.directors?.takeIf { it.isNotEmpty() }?.let { directors ->
+                            TvLabel("Regie: ${directors.joinToString(", ")}", size = 13, color = tvSubtle)
                         }
-                        PlayerFormatters.formatRuntimeMinutes(details?.runtimeMinutes)?.let { rt ->
-                            TvGlassPill(text = rt, textColor = tvMuted)
-                        }
-                        details?.genres?.take(3)?.forEach { genre ->
-                            TvGlassPill(text = genre, textColor = tvMuted)
-                        }
-                    }
-
-                    details?.tagline?.takeIf(String::isNotBlank)?.let { tagline ->
-                        TvLabel("„$tagline“", 16, color = tvPrimaryLight, weight = FontWeight.Medium)
-                    }
-
-                    if (activeOverview.isNotBlank()) {
-                        TvLabel(
-                            text = activeOverview,
-                            size = 16,
-                            modifier = Modifier.widthIn(max = 700.dp),
-                            color = tvMuted,
-                            lines = 4
-                        )
-                    }
-
-                    details?.directors?.takeIf { it.isNotEmpty() }?.let { directors ->
-                        TvLabel(
-                            "Regie: ${directors.joinToString(", ")}",
-                            size = 13,
-                            color = tvSubtle
-                        )
                     }
                 }
             }
 
-            // Aktionsleiste (Primary Play, Von vorne, Quellen, Trailer, Merkliste, Aus Verlauf, Zurück)
+            // Aktionsleiste
             item("actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     LazyRow(
@@ -194,6 +322,7 @@ internal fun TvDetailsScreen(
                                     text = playLabel,
                                     modifier = Modifier.focusRequester(primaryFocus),
                                     primary = true,
+                                    pill = useModernPosterHeader,
                                     symbol = TvSymbol.PLAY,
                                     enabled = details != null
                                 ) {
@@ -204,6 +333,7 @@ internal fun TvDetailsScreen(
                                 item("restart") {
                                     TvButton(
                                         text = "Von vorne",
+                                        pill = useModernPosterHeader,
                                         symbol = TvSymbol.REPLAY,
                                         enabled = details != null
                                     ) {
@@ -214,6 +344,7 @@ internal fun TvDetailsScreen(
                             item("sources") {
                                 TvButton(
                                     text = "Quellen",
+                                    pill = useModernPosterHeader,
                                     symbol = TvSymbol.SOURCES,
                                     enabled = details != null
                                 ) {
@@ -235,6 +366,7 @@ internal fun TvDetailsScreen(
                                     text = playLabel,
                                     modifier = Modifier.focusRequester(primaryFocus),
                                     primary = true,
+                                    pill = useModernPosterHeader,
                                     symbol = TvSymbol.PLAY,
                                     enabled = details != null && targetEpisode != null
                                 ) {
@@ -247,6 +379,7 @@ internal fun TvDetailsScreen(
                                 item("restart_ep") {
                                     TvButton(
                                         text = "Von vorne",
+                                        pill = useModernPosterHeader,
                                         symbol = TvSymbol.REPLAY,
                                         enabled = details != null
                                     ) {
@@ -257,6 +390,7 @@ internal fun TvDetailsScreen(
                             item("sources_ep") {
                                 TvButton(
                                     text = if (epCode != null) "Quellen ($epCode)" else "Quellen",
+                                    pill = useModernPosterHeader,
                                     symbol = TvSymbol.SOURCES,
                                     enabled = details != null && targetEpisode != null
                                 ) {
@@ -271,6 +405,7 @@ internal fun TvDetailsScreen(
                             item("trailer") {
                                 TvButton(
                                     text = "Trailer",
+                                    pill = useModernPosterHeader,
                                     symbol = TvSymbol.TRAILER
                                 ) {
                                     onWatchTrailer(primaryTrailer)
@@ -283,6 +418,7 @@ internal fun TvDetailsScreen(
                                 TvButton(
                                     text = if (savedInWatchlist) "Auf Merkliste" else "Merken",
                                     selected = savedInWatchlist,
+                                    pill = useModernPosterHeader,
                                     symbol = if (savedInWatchlist) TvSymbol.CHECK else TvSymbol.BOOKMARK
                                 ) {
                                     onToggleWatchlist(libItem)
@@ -298,23 +434,28 @@ internal fun TvDetailsScreen(
                         }
                         if (removableProgressItem != null) {
                             item("remove_prog") {
-                                TvButton(text = "Aus Verlauf", symbol = TvSymbol.TRASH) {
+                                TvButton(
+                                    text = "Aus Verlauf",
+                                    pill = useModernPosterHeader,
+                                    symbol = TvSymbol.TRASH
+                                ) {
                                     onRemoveProgress(removableProgressItem)
                                 }
                             }
                         }
 
                         item("back") {
-                            TvButton(text = "Zurück", symbol = TvSymbol.CLOSE, onClick = onBack)
+                            TvButton(
+                                text = "Zurück",
+                                pill = useModernPosterHeader,
+                                symbol = TvSymbol.CLOSE,
+                                onClick = onBack
+                            )
                         }
                     }
 
                     if (notice.isNotBlank()) {
-                        TvGlassPill(
-                            text = notice,
-                            accent = true,
-                            textColor = tvPrimaryLight
-                        )
+                        TvGlassPill(text = notice, accent = true, textColor = tvPrimaryLight)
                     } else if (loadingDetails) {
                         TvLabel("Details werden geladen …", 14, color = tvSubtle)
                     }

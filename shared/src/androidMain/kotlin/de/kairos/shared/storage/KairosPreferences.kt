@@ -3,6 +3,7 @@ package de.kairos.shared.storage
 import android.content.Context
 import de.kairos.shared.model.HomeSectionId
 import de.kairos.shared.model.SourceSelectionMode
+import de.kairos.shared.model.TvUiStyle
 import de.kairos.tv.KairosDnsMode
 import de.kairos.tv.KairosNetworkConfig
 import de.kairos.tv.UpdateToken
@@ -17,6 +18,7 @@ data class KairosSettingsSnapshot(
     val playbackSpeed: Float = 1.0f,
     val sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.AUTO_PLAY,
     val dnsMode: KairosDnsMode = KairosDnsMode.CLOUDFLARE,
+    val tvUiStyle: TvUiStyle = TvUiStyle.CLASSIC,
     val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DefaultOrder,
     val hiddenHomeSections: Set<HomeSectionId> = HomeSectionId.DefaultHidden,
     val compactLibraryGrid: Boolean = false,
@@ -84,6 +86,11 @@ class KairosPreferences(
     fun setDnsMode(mode: KairosDnsMode) {
         prefs.edit().putString(KEY_DNS_MODE, mode.name).apply()
         KairosNetworkConfig.dnsMode = mode
+        refresh()
+    }
+
+    fun setTvUiStyle(style: TvUiStyle) {
+        prefs.edit().putString(KEY_TV_UI_STYLE, style.name).apply()
         refresh()
     }
 
@@ -161,6 +168,9 @@ class KairosPreferences(
         val dns = prefs.getString(KEY_DNS_MODE, KairosDnsMode.CLOUDFLARE.name)
             ?.let { runCatching { KairosDnsMode.valueOf(it) }.getOrNull() }
             ?: KairosDnsMode.CLOUDFLARE
+        val tvStyle = prefs.getString(KEY_TV_UI_STYLE, TvUiStyle.CLASSIC.name)
+            ?.let { runCatching { TvUiStyle.valueOf(it) }.getOrNull() }
+            ?: TvUiStyle.CLASSIC
 
         val savedOrder = runCatching {
             val raw = prefs.getString(KEY_HOME_SECTION_ORDER, null) ?: return@runCatching null
@@ -200,6 +210,7 @@ class KairosPreferences(
             playbackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f),
             sourceSelectionMode = mode,
             dnsMode = dns,
+            tvUiStyle = tvStyle,
             homeSectionOrder = fullOrder,
             hiddenHomeSections = hiddenSections,
             compactLibraryGrid = prefs.getBoolean(KEY_COMPACT_GRID, false),
@@ -216,6 +227,7 @@ class KairosPreferences(
         const val KEY_PLAYBACK_SPEED = "playback_speed"
         const val KEY_SOURCE_MODE = "source_selection_mode"
         const val KEY_DNS_MODE = "dns_mode"
+        const val KEY_TV_UI_STYLE = "tv_ui_style"
         const val KEY_HOME_SECTION_ORDER = "home_section_order"
         const val KEY_HIDDEN_HOME_SECTIONS = "hidden_home_sections"
         const val KEY_COMPACT_GRID = "compact_library_grid"

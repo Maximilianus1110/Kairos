@@ -21,6 +21,16 @@ enum class SourceSelectionMode {
 }
 
 /**
+ * Wählbare TV-Oberflächenstile in den Kairos-TV-Einstellungen.
+ */
+enum class TvUiStyle {
+    CLASSIC,
+    SPOTLIGHT_EXPAND,
+    CINEMA_CARD,
+    HORIZON
+}
+
+/**
  * Konfigurierbare Kategorien für die Startseite (Reihenfolge & Sichtbarkeit anpassbar).
  */
 enum class HomeSectionId(val defaultVisible: Boolean) {
