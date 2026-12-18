@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package de.kairos.tv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.kairos.shared.model.MediaKind
 import de.kairos.shared.model.TvUiStyle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -226,7 +230,7 @@ internal fun TvBrowse(
     onEntry: (TvCardItem) -> Unit,
     onQuickPlay: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit = {},
-    settings: @Composable (Modifier) -> Unit
+    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
 ) {
     when (uiStyle) {
         TvUiStyle.CLASSIC -> TvClassicBrowse(
@@ -290,7 +294,7 @@ internal fun TvBrowse(
 }
 
 /**
- * Layout 1: „Kairos Klassik“ — das aufgeräumte Arctic-Fuse-Layout + die neuen ClearLogo-Titelbanner.
+ * Layout 1: „Kairos Klassik“ — intuitive Arctic-Fuse-D-Pad-Navigation + ClearLogo-Titelbanner.
  */
 @Composable
 private fun TvClassicBrowse(
@@ -305,13 +309,17 @@ private fun TvClassicBrowse(
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier) -> Unit
+    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val rail = remember { FocusRequester() }
     val content = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var spotlight by remember { mutableStateOf<TvCardItem?>(null) }
     var activeKey by remember { mutableStateOf<String?>(null) }
+    var navHasFocus by remember { mutableStateOf(false) }
+    var initialFocused by remember { mutableStateOf(false) }
+    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val hero = spotlight ?: displayShelves.firstOrNull()?.entries?.firstOrNull()
@@ -333,13 +341,38 @@ private fun TvClassicBrowse(
     fun restoreFocus(): Boolean =
         activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() || rail.tryFocus()
 
+    // Zurück-Taste im Inhalt springt intuitiv in die linke Navigation statt die App zu beenden
+    BackHandler(enabled = visible && !navHasFocus) {
+        scope.launch {
+            shelvesState.animateScrollToItem(0)
+            rail.tryFocus()
+        }
+    }
+
     LaunchedEffect(section) {
         spotlight = null
         activeKey = null
         shelvesState.scrollToItem(0)
     }
     LaunchedEffect(visible) {
-        if (visible) restoreFocus()
+        if (visible) {
+            withFrameNanos { }
+            restoreFocus()
+        }
+    }
+    // Beim allerersten Laden automatisch den Fokus sauber auf das erste Poster legen
+    LaunchedEffect(displayShelves.isNotEmpty(), visible) {
+        if (visible && !initialFocused && displayShelves.isNotEmpty()) {
+            withFrameNanos { }
+            if (content.tryFocus()) initialFocused = true
+        }
+    }
+    LaunchedEffect(focusContentTick) {
+        if (focusContentTick > 0 && visible) {
+            delay(40)
+            withFrameNanos { }
+            content.tryFocus()
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().focusProperties { canFocus = visible }) {
@@ -349,7 +382,7 @@ private fun TvClassicBrowse(
         Row(Modifier.fillMaxSize().padding(start = 76.dp)) {
             val body = Modifier.fillMaxHeight().weight(1f)
             if (section == TvSection.SETTINGS) {
-                settings(body.padding(start = 26.dp, end = 34.dp, top = 28.dp).focusRequester(content))
+                settings(body.padding(start = 26.dp, end = 34.dp, top = 28.dp).focusRequester(content), rail, false)
             } else {
                 Column(body.padding(top = 22.dp, start = 24.dp)) {
                     if (section == TvSection.SEARCH) {
@@ -376,7 +409,7 @@ private fun TvClassicBrowse(
                             TvLabel(section.label, 32, weight = FontWeight.Bold)
                             if (section == TvSection.LIBRARY) {
                                 TvLabel(
-                                    "Merkliste & Verlauf · OK für Details oder Fortsetzen",
+                                    "Merkliste & Verlauf · OK für Details · Zurück für Menü",
                                     14,
                                     color = tvSubtle
                                 )
@@ -391,9 +424,10 @@ private fun TvClassicBrowse(
                     LazyColumn(
                         state = shelvesState,
                         verticalArrangement = Arrangement.spacedBy(20.dp),
-                        contentPadding = PaddingValues(bottom = 28.dp)
+                        contentPadding = PaddingValues(bottom = 34.dp)
                     ) {
                         itemsIndexed(displayShelves, key = { _, shelf -> shelf.id }) { row, shelf ->
+                            val rowState = rememberLazyListState()
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -403,9 +437,10 @@ private fun TvClassicBrowse(
                                     TvLabel("${shelf.entries.size}", 13, color = tvSubtle)
                                 }
                                 LazyRow(
-                                    Modifier.focusGroup(),
+                                    state = rowState,
+                                    modifier = Modifier.focusGroup(),
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    contentPadding = PaddingValues(start = 4.dp, end = 36.dp, top = 6.dp, bottom = 6.dp)
+                                    contentPadding = PaddingValues(start = 4.dp, end = 42.dp, top = 6.dp, bottom = 6.dp)
                                 ) {
                                     itemsIndexed(shelf.entries, key = { _, entry -> "${shelf.id}:${entry.key}" }) { index, entry ->
                                         val key = "${section.name}/${shelf.id}/${entry.key}"
@@ -423,7 +458,12 @@ private fun TvClassicBrowse(
                                             modifier = Modifier
                                                 .then(if (first) Modifier.focusRequester(content) else Modifier)
                                                 .focusRequester(request)
-                                                .focusProperties { if (index == 0) left = rail },
+                                                .focusProperties {
+                                                    if (index == 0) left = rail
+                                                    if (index == shelf.entries.lastIndex) right = FocusRequester.Cancel
+                                                    if (row == 0 && section != TvSection.SEARCH) up = FocusRequester.Cancel
+                                                    if (row == displayShelves.lastIndex) down = FocusRequester.Cancel
+                                                },
                                             onFocused = {
                                                 spotlight = entry
                                                 activeKey = key
@@ -446,8 +486,12 @@ private fun TvClassicBrowse(
             section = section,
             rail = rail,
             modifier = Modifier.align(Alignment.CenterStart),
+            onFocusStateChanged = { navHasFocus = it },
             focusContent = { activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() },
-            onSection = onSection
+            onSection = { destination ->
+                onSection(destination)
+                focusContentTick++
+            }
         )
     }
 }
@@ -621,6 +665,7 @@ private fun ArcticRail(
     section: TvSection,
     rail: FocusRequester,
     modifier: Modifier,
+    onFocusStateChanged: (Boolean) -> Unit,
     focusContent: () -> Boolean,
     onSection: (TvSection) -> Unit,
 ) {
@@ -630,7 +675,10 @@ private fun ArcticRail(
         modifier
             .width(railWidth)
             .fillMaxHeight()
-            .onFocusChanged { expanded = it.hasFocus }
+            .onFocusChanged {
+                expanded = it.hasFocus
+                onFocusStateChanged(it.hasFocus)
+            }
             .focusGroup()
             .background(
                 Brush.horizontalGradient(
@@ -661,7 +709,7 @@ private fun ArcticRail(
             }
         }
         Spacer(Modifier.height(10.dp))
-        TvSection.entries.forEach { destination ->
+        TvSection.entries.forEachIndexed { idx, destination ->
             val selected = section == destination
             var focused by remember { mutableStateOf(false) }
             val shape = RoundedCornerShape(10.dp)
@@ -675,6 +723,11 @@ private fun ArcticRail(
                     .fillMaxWidth()
                     .height(44.dp)
                     .then(if (selected) Modifier.focusRequester(rail) else Modifier)
+                    .focusProperties {
+                        left = FocusRequester.Cancel
+                        if (idx == 0) up = FocusRequester.Cancel
+                        if (idx == TvSection.entries.lastIndex) down = FocusRequester.Cancel
+                    }
                     .onFocusChanged { focused = it.isFocused }
                     .onPreviewKeyEvent {
                         if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) focusContent()
@@ -785,7 +838,6 @@ internal fun EntryTile(
                 TvArtwork(image, Modifier.fillMaxSize(), wide = wide)
             }
 
-            // Rating-Pill auf Postern (nicht bei purem Horizon-Artwork)
             if (!wide && !minimalArtworkOnly && entry.voteAverage >= 0.5) {
                 Row(
                     Modifier
@@ -807,7 +859,6 @@ internal fun EntryTile(
                 }
             }
 
-            // Gesehen-Haken
             if (entry.seen) {
                 Box(
                     Modifier
@@ -822,7 +873,6 @@ internal fun EntryTile(
                 }
             }
 
-            // Fortschrittsbalken
             entry.progress?.takeIf { it > 0.01f }?.let { progress ->
                 Box(
                     Modifier
@@ -840,7 +890,6 @@ internal fun EntryTile(
                 }
             }
 
-            // Fokusrahmen
             Box(
                 Modifier
                     .fillMaxSize()
@@ -868,10 +917,11 @@ internal fun EntryTile(
 
 @Composable
 internal fun TvSetupScreen(
+    onOpenQrSetup: () -> Unit,
     onValidateAndSave: suspend (String) -> Boolean
 ) {
     val scope = rememberCoroutineScope()
-    val inputFocus = remember { FocusRequester() }
+    val qrFocus = remember { FocusRequester() }
     var token by rememberSaveable { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -879,7 +929,7 @@ internal fun TvSetupScreen(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        inputFocus.tryFocus()
+        qrFocus.tryFocus()
     }
 
     Box(
@@ -890,8 +940,8 @@ internal fun TvSetupScreen(
     ) {
         Column(
             Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxWidth(0.78f)
+                .widthIn(max = 680.dp)
+                .fillMaxWidth(0.80f)
                 .clip(RoundedCornerShape(20.dp))
                 .background(tvSurface.copy(alpha = 0.96f))
                 .border(1.dp, tvBorder, RoundedCornerShape(20.dp))
@@ -909,16 +959,40 @@ internal fun TvSetupScreen(
                 )
                 Column {
                     TvLabel("Willkommen bei Kairos TV", 28, weight = FontWeight.Bold)
-                    TvLabel("Einmalige Einrichtung für den TMDB-Katalog", 14, color = tvMuted)
+                    TvLabel("Einmalige Einrichtung · bequem per Handy-QR-Code oder Fernbedienung", 14, color = tvMuted)
                 }
             }
 
-            TvLabel(
-                "Gib deinen kostenlosen TMDB API Read Access Token (v4) oder v3 API-Key ein. Der Token wird ausschließlich verschlüsselt auf diesem Gerät gespeichert.",
-                size = 15,
-                color = tvMuted,
-                lines = 3
-            )
+            // Schnellster Weg: QR-Code mit dem Smartphone scannen
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tvPrimary.copy(alpha = 0.14f))
+                    .border(1.dp, tvPrimary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f).padding(end = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    TvLabel("Empfohlen: Mit dem Handy einrichten", 16, color = tvPrimaryLight, weight = FontWeight.Bold)
+                    TvLabel(
+                        "Scanne den QR-Code im WLAN und sende TMDB-Token, Trakt & GitHub-Token ohne Tippen ans TV.",
+                        13,
+                        color = tvMuted,
+                        lines = 2
+                    )
+                }
+                TvButton(
+                    text = "QR-Code öffnen",
+                    modifier = Modifier.focusRequester(qrFocus),
+                    primary = true,
+                    symbol = TvSymbol.SLIDERS,
+                    onClick = onOpenQrSetup
+                )
+            }
+
+            TvLabel("Oder TMDB-Token direkt eingeben:", 13, color = tvSubtle, weight = FontWeight.Bold)
 
             val fieldShape = RoundedCornerShape(10.dp)
             BasicTextField(
@@ -929,7 +1003,6 @@ internal fun TvSetupScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(inputFocus)
                     .onFocusChanged { inputFocused = it.isFocused }
                     .clip(fieldShape)
                     .background(tvBackground)
@@ -959,13 +1032,12 @@ internal fun TvSetupScreen(
             ) {
                 TvButton(
                     text = if (checking) "Token wird geprüft …" else "Token prüfen & starten",
-                    primary = true,
                     symbol = TvSymbol.CHECK,
                     enabled = !checking
                 ) {
                     val cleaned = token.trim()
                     if (cleaned.isBlank()) {
-                        error = "Bitte gib deinen TMDB-Token ein."
+                        error = "Bitte gib deinen TMDB-Token ein oder nutze den QR-Code oben."
                         return@TvButton
                     }
                     checking = true

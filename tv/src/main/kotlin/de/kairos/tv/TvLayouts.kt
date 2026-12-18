@@ -1,9 +1,11 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package de.kairos.tv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -23,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
@@ -41,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kairos.shared.model.MediaKind
 import de.kairos.shared.model.TvUiStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 internal fun TvUiStyle.displayTitle(): String = when (this) {
@@ -77,13 +80,14 @@ private val navOrderHorizon = listOf(
 
 /**
  * Gemeinsame obere Navigationsleiste für die modernen Top-Bar-Layouts
- * (SPOTLIGHT_EXPAND, CINEMA_CARD und HORIZON).
+ * mit klaren Fokusgrenzen (kein versehentliches Wegspringen) und direktem Einstieg per Down/OK.
  */
 @Composable
 internal fun TvTopNavigationBar(
     section: TvSection,
     style: TvUiStyle,
     topNavFocus: FocusRequester,
+    onFocusStateChanged: (Boolean) -> Unit,
     focusContent: () -> Boolean,
     onSection: (TvSection) -> Unit
 ) {
@@ -95,12 +99,12 @@ internal fun TvTopNavigationBar(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 42.dp, vertical = 18.dp)
+            .onFocusChanged { onFocusStateChanged(it.hasFocus) }
             .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         if (!isHorizon) {
-            // Links: dezentes Kairos-Icon-Badge
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -113,19 +117,18 @@ internal fun TvTopNavigationBar(
             }
         }
 
-        // Navigations-Tabs (zentriert bei Spotlight/Cinema, linksbündig bei Horizon)
         Row(
             horizontalArrangement = Arrangement.spacedBy(if (isHorizon) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            order.forEach { destination ->
+            order.forEachIndexed { idx, destination ->
                 val selected = section == destination
                 var focused by remember { mutableStateOf(false) }
                 val shape = RoundedCornerShape(999.dp)
                 val iconOnly = !isHorizon && destination == TvSection.SEARCH
                 val bg = when {
                     focused -> tvPlayFill
-                    selected -> if (isHorizon) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.18f)
+                    selected -> Color.White.copy(alpha = 0.18f)
                     else -> Color.Transparent
                 }
                 val fg = when {
@@ -136,6 +139,11 @@ internal fun TvTopNavigationBar(
                 Row(
                     Modifier
                         .then(if (selected) Modifier.focusRequester(topNavFocus) else Modifier)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            if (idx == 0) left = FocusRequester.Cancel
+                            if (idx == order.lastIndex) right = FocusRequester.Cancel
+                        }
                         .onFocusChanged { focused = it.isFocused }
                         .onPreviewKeyEvent {
                             if (it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown) focusContent()
@@ -172,7 +180,6 @@ internal fun TvTopNavigationBar(
             }
         }
 
-        // Rechts: Kairos-Wortmarke oder dezente Uhrzeit (bei Horizon)
         if (isHorizon) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -192,8 +199,7 @@ internal fun TvTopNavigationBar(
 }
 
 /**
- * Layout 2: „Spotlight Expand“ (inspiriert von den neuen Netflix-TV-Screenshots).
- * Top-Bar + dynamisch aufklappende 16:9-Fokuskachel mit ClearLogo + inline Metadaten & Handlung darunter.
+ * Layout 2: „Spotlight Expand“ — Top-Bar + dynamisch aufklappende 16:9-Fokuskachel mit Auto-Scroll-Framing.
  */
 @Composable
 internal fun TvSpotlightExpandBrowse(
@@ -208,14 +214,18 @@ internal fun TvSpotlightExpandBrowse(
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier) -> Unit
+    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val topNav = remember { FocusRequester() }
     val content = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var focusedRowIdx by remember { mutableIntStateOf(0) }
     var spotlight by remember { mutableStateOf<TvCardItem?>(null) }
     var activeKey by remember { mutableStateOf<String?>(null) }
+    var navHasFocus by remember { mutableStateOf(false) }
+    var initialFocused by remember { mutableStateOf(false) }
+    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val shelvesState = rememberLazyListState()
@@ -234,6 +244,13 @@ internal fun TvSpotlightExpandBrowse(
     fun restoreFocus(): Boolean =
         activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() || topNav.tryFocus()
 
+    BackHandler(enabled = visible && !navHasFocus) {
+        scope.launch {
+            shelvesState.animateScrollToItem(0)
+            topNav.tryFocus()
+        }
+    }
+
     LaunchedEffect(section) {
         spotlight = null
         activeKey = null
@@ -241,7 +258,23 @@ internal fun TvSpotlightExpandBrowse(
         shelvesState.scrollToItem(0)
     }
     LaunchedEffect(visible) {
-        if (visible) restoreFocus()
+        if (visible) {
+            withFrameNanos { }
+            restoreFocus()
+        }
+    }
+    LaunchedEffect(displayShelves.isNotEmpty(), visible) {
+        if (visible && !initialFocused && displayShelves.isNotEmpty()) {
+            withFrameNanos { }
+            if (content.tryFocus()) initialFocused = true
+        }
+    }
+    LaunchedEffect(focusContentTick) {
+        if (focusContentTick > 0 && visible) {
+            delay(40)
+            withFrameNanos { }
+            content.tryFocus()
+        }
     }
 
     Box(
@@ -259,8 +292,12 @@ internal fun TvSpotlightExpandBrowse(
                 section = section,
                 style = TvUiStyle.SPOTLIGHT_EXPAND,
                 topNavFocus = topNav,
+                onFocusStateChanged = { navHasFocus = it },
                 focusContent = { activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() },
-                onSection = onSection
+                onSection = { destination ->
+                    onSection(destination)
+                    focusContentTick++
+                }
             )
 
             if (section == TvSection.SETTINGS) {
@@ -269,7 +306,9 @@ internal fun TvSpotlightExpandBrowse(
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 42.dp, vertical = 6.dp)
-                        .focusRequester(content)
+                        .focusRequester(content),
+                    topNav,
+                    true
                 )
             } else {
                 Column(
@@ -299,17 +338,19 @@ internal fun TvSpotlightExpandBrowse(
                     LazyColumn(
                         state = shelvesState,
                         verticalArrangement = Arrangement.spacedBy(24.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp)
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 42.dp)
                     ) {
                         itemsIndexed(displayShelves, key = { _, shelf -> shelf.id }) { row, shelf ->
+                            val rowState = rememberLazyListState()
                             val rowSpotlight = spotlight?.takeIf { focusedRowIdx == row }
                                 ?: shelf.entries.firstOrNull()?.takeIf { focusedRowIdx == row }
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 TvLabel(shelf.title, 20, weight = FontWeight.Bold)
                                 LazyRow(
-                                    Modifier.focusGroup(),
+                                    state = rowState,
+                                    modifier = Modifier.focusGroup(),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    contentPadding = PaddingValues(end = 48.dp, top = 4.dp, bottom = 4.dp)
+                                    contentPadding = PaddingValues(end = 56.dp, top = 4.dp, bottom = 4.dp)
                                 ) {
                                     itemsIndexed(shelf.entries, key = { _, e -> "${shelf.id}:${e.key}" }) { index, entry ->
                                         val key = "${section.name}/${shelf.id}/${entry.key}"
@@ -327,11 +368,19 @@ internal fun TvSpotlightExpandBrowse(
                                             modifier = Modifier
                                                 .then(if (first) Modifier.focusRequester(content) else Modifier)
                                                 .focusRequester(request)
-                                                .focusProperties { if (row == 0 && section != TvSection.SEARCH) up = topNav },
+                                                .focusProperties {
+                                                    if (index == 0) left = FocusRequester.Cancel
+                                                    if (index == shelf.entries.lastIndex) right = FocusRequester.Cancel
+                                                    if (row == 0 && section != TvSection.SEARCH) up = topNav
+                                                    if (row == displayShelves.lastIndex) down = FocusRequester.Cancel
+                                                },
                                             onFocused = {
                                                 focusedRowIdx = row
                                                 spotlight = entry
                                                 activeKey = key
+                                                scope.launch {
+                                                    rowState.animateScrollToItem(index)
+                                                }
                                                 if (index >= shelf.entries.size - 4) onLoadMoreShelf(shelf.id)
                                             },
                                             onClick = { onEntry(entry) }
@@ -339,7 +388,6 @@ internal fun TvSpotlightExpandBrowse(
                                     }
                                 }
 
-                                // Inline Metadaten & 2-Zeilen-Handlung direkt unter der aktiven Reihe
                                 if (rowSpotlight != null) {
                                     val metaLine = buildList {
                                         rowSpotlight.genres.firstOrNull()?.let(::add)
@@ -405,7 +453,6 @@ private fun ExpandingSpotlightCard(
     ) {
         TvArtwork(image, Modifier.fillMaxSize(), wide = expanded)
 
-        // Unterer Verlauf für klare Lesbarkeit von ClearLogo / Titel
         Box(
             Modifier
                 .fillMaxSize()
@@ -421,7 +468,6 @@ private fun ExpandingSpotlightCard(
         )
 
         if (expanded) {
-            // ClearLogo oder fetter Titel unten links + Badge unten rechts
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
@@ -464,7 +510,6 @@ private fun ExpandingSpotlightCard(
             )
         }
 
-        // Gesehen-Haken
         if (entry.seen) {
             Box(
                 Modifier
@@ -479,7 +524,6 @@ private fun ExpandingSpotlightCard(
             }
         }
 
-        // Fortschrittsbalken
         entry.progress?.takeIf { it > 0.01f }?.let { progress ->
             Box(
                 Modifier
@@ -492,7 +536,6 @@ private fun ExpandingSpotlightCard(
             }
         }
 
-        // Fokusrahmen (knackiger weißer Rand wie im Screenshot)
         Box(
             Modifier
                 .fillMaxSize()
@@ -506,7 +549,7 @@ private fun ExpandingSpotlightCard(
 }
 
 /**
- * Layout 3: „Cinema Banner“ (inspiriert von Screenshot 3 – gerahmtes Hero-Banner + Top-Bar + Posterreihen).
+ * Layout 3: „Cinema Banner“ — Top-Bar + großes gerahmtes Hero-Banner + klare Up/Down-Fokusführung.
  */
 @Composable
 internal fun TvCinemaCardBrowse(
@@ -522,14 +565,18 @@ internal fun TvCinemaCardBrowse(
     onEntry: (TvCardItem) -> Unit,
     onQuickPlay: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier) -> Unit
+    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val topNav = remember { FocusRequester() }
     val heroPlay = remember { FocusRequester() }
     val firstShelfItem = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var spotlight by remember { mutableStateOf<TvCardItem?>(null) }
     var activeKey by remember { mutableStateOf<String?>(null) }
+    var navHasFocus by remember { mutableStateOf(false) }
+    var initialFocused by remember { mutableStateOf(false) }
+    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val hero = spotlight ?: displayShelves.firstOrNull()?.entries?.firstOrNull()
@@ -550,9 +597,16 @@ internal fun TvCinemaCardBrowse(
 
     fun restoreFocus(): Boolean =
         activeRequesters[activeKey]?.tryFocus() == true ||
-            (if (hasHeroBanner) heroPlay.tryFocus() else false) ||
             firstShelfItem.tryFocus() ||
+            (if (hasHeroBanner) heroPlay.tryFocus() else false) ||
             topNav.tryFocus()
+
+    BackHandler(enabled = visible && !navHasFocus) {
+        scope.launch {
+            shelvesState.animateScrollToItem(0)
+            topNav.tryFocus()
+        }
+    }
 
     LaunchedEffect(section) {
         spotlight = null
@@ -560,7 +614,23 @@ internal fun TvCinemaCardBrowse(
         shelvesState.scrollToItem(0)
     }
     LaunchedEffect(visible) {
-        if (visible) restoreFocus()
+        if (visible) {
+            withFrameNanos { }
+            restoreFocus()
+        }
+    }
+    LaunchedEffect(displayShelves.isNotEmpty(), visible) {
+        if (visible && !initialFocused && displayShelves.isNotEmpty()) {
+            withFrameNanos { }
+            if (firstShelfItem.tryFocus() || heroPlay.tryFocus()) initialFocused = true
+        }
+    }
+    LaunchedEffect(focusContentTick) {
+        if (focusContentTick > 0 && visible) {
+            delay(40)
+            withFrameNanos { }
+            if (!firstShelfItem.tryFocus()) heroPlay.tryFocus()
+        }
     }
 
     Box(
@@ -574,12 +644,16 @@ internal fun TvCinemaCardBrowse(
                 section = section,
                 style = TvUiStyle.CINEMA_CARD,
                 topNavFocus = topNav,
+                onFocusStateChanged = { navHasFocus = it },
                 focusContent = {
                     activeRequesters[activeKey]?.tryFocus() == true ||
                         (if (hasHeroBanner) heroPlay.tryFocus() else false) ||
                         firstShelfItem.tryFocus()
                 },
-                onSection = onSection
+                onSection = { destination ->
+                    onSection(destination)
+                    focusContentTick++
+                }
             )
 
             if (section == TvSection.SETTINGS) {
@@ -588,13 +662,15 @@ internal fun TvCinemaCardBrowse(
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 42.dp, vertical = 6.dp)
-                        .focusRequester(firstShelfItem)
+                        .focusRequester(firstShelfItem),
+                    topNav,
+                    true
                 )
             } else {
                 LazyColumn(
                     state = shelvesState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = 32.dp),
+                    contentPadding = PaddingValues(bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     if (section == TvSection.SEARCH) {
@@ -622,7 +698,7 @@ internal fun TvCinemaCardBrowse(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 42.dp)
-                                    .height(286.dp)
+                                    .height(276.dp)
                                     .shadow(20.dp, bannerShape, ambientColor = Color.Black, spotColor = Color.Black)
                                     .clip(bannerShape)
                                     .background(tvSurface)
@@ -657,15 +733,15 @@ internal fun TvCinemaCardBrowse(
                                 Column(
                                     Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(horizontal = 32.dp, vertical = 26.dp)
+                                        .padding(horizontal = 32.dp, vertical = 24.dp)
                                         .widthIn(max = 520.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(9.dp)
                                 ) {
                                     TvTitleOrLogo(
                                         title = currentHero.title,
                                         logoUrl = heroLogo,
                                         maxLogoWidth = 320.dp,
-                                        maxLogoHeight = 76.dp,
+                                        maxLogoHeight = 72.dp,
                                         fallbackSize = 36,
                                         maxTitleWidth = 500.dp
                                     )
@@ -689,15 +765,23 @@ internal fun TvCinemaCardBrowse(
                                             text = if (currentHero.progress != null) "Fortsetzen" else "Abspielen",
                                             modifier = Modifier
                                                 .focusRequester(heroPlay)
-                                                .focusProperties { up = topNav; down = firstShelfItem },
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    up = topNav
+                                                },
                                             primary = true,
+                                            pill = true,
                                             symbol = TvSymbol.PLAY
                                         ) {
                                             onQuickPlay(currentHero)
                                         }
                                         TvButton(
                                             text = "Mehr Infos",
-                                            modifier = Modifier.focusProperties { up = topNav; down = firstShelfItem }
+                                            modifier = Modifier.focusProperties {
+                                                right = FocusRequester.Cancel
+                                                up = topNav
+                                            },
+                                            pill = true
                                         ) {
                                             onEntry(currentHero)
                                         }
@@ -714,13 +798,15 @@ internal fun TvCinemaCardBrowse(
                     }
 
                     itemsIndexed(displayShelves, key = { _, shelf -> shelf.id }) { row, shelf ->
+                        val rowState = rememberLazyListState()
                         Column(
                             Modifier.padding(start = 42.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             TvLabel(shelf.title, 19, weight = FontWeight.Bold)
                             LazyRow(
-                                Modifier.focusGroup(),
+                                state = rowState,
+                                modifier = Modifier.focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(15.dp),
                                 contentPadding = PaddingValues(end = 42.dp, top = 5.dp, bottom = 5.dp)
                             ) {
@@ -741,8 +827,10 @@ internal fun TvCinemaCardBrowse(
                                             .then(if (isFirstTile) Modifier.focusRequester(firstShelfItem) else Modifier)
                                             .focusRequester(request)
                                             .focusProperties {
-                                                if (row == 0 && hasHeroBanner) up = heroPlay
-                                                else if (row == 0 && section != TvSection.SEARCH) up = topNav
+                                                if (index == 0) left = FocusRequester.Cancel
+                                                if (index == shelf.entries.lastIndex) right = FocusRequester.Cancel
+                                                if (row == 0 && section != TvSection.SEARCH && !hasHeroBanner) up = topNav
+                                                if (row == displayShelves.lastIndex) down = FocusRequester.Cancel
                                             },
                                         onFocused = {
                                             spotlight = entry
@@ -762,8 +850,7 @@ internal fun TvCinemaCardBrowse(
 }
 
 /**
- * Layout 4: „Horizon Minimal“ (inspiriert von Screenshot 5 – Apple TV+ / Low Tide Minimal-Kino).
- * Top-Left-Navigation, schlichte Uhrzeit oben rechts, randloser Vollbild-Backdrop & reine Artwork-Poster mit Glow-Halo.
+ * Layout 4: „Horizon Minimal“ — Edge-to-Edge-Kino, Top-Left-Navigation, Uhrzeit & reine Artwork-Poster.
  */
 @Composable
 internal fun TvHorizonBrowse(
@@ -778,13 +865,17 @@ internal fun TvHorizonBrowse(
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier) -> Unit
+    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val topNav = remember { FocusRequester() }
     val content = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var spotlight by remember { mutableStateOf<TvCardItem?>(null) }
     var activeKey by remember { mutableStateOf<String?>(null) }
+    var navHasFocus by remember { mutableStateOf(false) }
+    var initialFocused by remember { mutableStateOf(false) }
+    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val hero = spotlight ?: displayShelves.firstOrNull()?.entries?.firstOrNull()
@@ -806,13 +897,36 @@ internal fun TvHorizonBrowse(
     fun restoreFocus(): Boolean =
         activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() || topNav.tryFocus()
 
+    BackHandler(enabled = visible && !navHasFocus) {
+        scope.launch {
+            shelvesState.animateScrollToItem(0)
+            topNav.tryFocus()
+        }
+    }
+
     LaunchedEffect(section) {
         spotlight = null
         activeKey = null
         shelvesState.scrollToItem(0)
     }
     LaunchedEffect(visible) {
-        if (visible) restoreFocus()
+        if (visible) {
+            withFrameNanos { }
+            restoreFocus()
+        }
+    }
+    LaunchedEffect(displayShelves.isNotEmpty(), visible) {
+        if (visible && !initialFocused && displayShelves.isNotEmpty()) {
+            withFrameNanos { }
+            if (content.tryFocus()) initialFocused = true
+        }
+    }
+    LaunchedEffect(focusContentTick) {
+        if (focusContentTick > 0 && visible) {
+            delay(40)
+            withFrameNanos { }
+            content.tryFocus()
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().focusProperties { canFocus = visible }) {
@@ -824,8 +938,12 @@ internal fun TvHorizonBrowse(
                 section = section,
                 style = TvUiStyle.HORIZON,
                 topNavFocus = topNav,
+                onFocusStateChanged = { navHasFocus = it },
                 focusContent = { activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() },
-                onSection = onSection
+                onSection = { destination ->
+                    onSection(destination)
+                    focusContentTick++
+                }
             )
 
             if (section == TvSection.SETTINGS) {
@@ -834,7 +952,9 @@ internal fun TvHorizonBrowse(
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 42.dp, vertical = 6.dp)
-                        .focusRequester(content)
+                        .focusRequester(content),
+                    topNav,
+                    true
                 )
             } else {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(start = 42.dp)) {
@@ -906,13 +1026,15 @@ internal fun TvHorizonBrowse(
                     LazyColumn(
                         state = shelvesState,
                         verticalArrangement = Arrangement.spacedBy(22.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp)
+                        contentPadding = PaddingValues(bottom = 36.dp)
                     ) {
                         itemsIndexed(displayShelves, key = { _, shelf -> shelf.id }) { row, shelf ->
+                            val rowState = rememberLazyListState()
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TvLabel(shelf.title, 18, color = tvMuted, weight = FontWeight.Medium)
                                 LazyRow(
-                                    Modifier.focusGroup(),
+                                    state = rowState,
+                                    modifier = Modifier.focusGroup(),
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     contentPadding = PaddingValues(start = 6.dp, end = 44.dp, top = 8.dp, bottom = 10.dp)
                                 ) {
@@ -932,7 +1054,12 @@ internal fun TvHorizonBrowse(
                                             modifier = Modifier
                                                 .then(if (first) Modifier.focusRequester(content) else Modifier)
                                                 .focusRequester(request)
-                                                .focusProperties { if (row == 0 && section != TvSection.SEARCH) up = topNav },
+                                                .focusProperties {
+                                                    if (index == 0) left = FocusRequester.Cancel
+                                                    if (index == shelf.entries.lastIndex) right = FocusRequester.Cancel
+                                                    if (row == 0 && section != TvSection.SEARCH) up = topNav
+                                                    if (row == displayShelves.lastIndex) down = FocusRequester.Cancel
+                                                },
                                             onFocused = {
                                                 spotlight = entry
                                                 activeKey = key

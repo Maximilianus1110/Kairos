@@ -56,6 +56,7 @@ import androidx.media3.ui.PlayerView
 import de.kairos.mobile.KairosAppContainer
 import de.kairos.mobile.MobilePlaybackRequest
 import de.kairos.mobile.R
+import de.kairos.mobile.cast.CastMediaPayload
 import de.kairos.shared.model.TmdbEpisode
 import de.kairos.tv.KairosNetworkConfig
 import de.kairos.tv.PlaybackEvent
@@ -108,6 +109,7 @@ fun MobilePlayerScreen(
     val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     val settings by container.preferences.state.collectAsStateWithLifecycle()
+    val castState by container.castManager.state.collectAsStateWithLifecycle()
     val liveRequest by container.playback.collectAsStateWithLifecycle()
     val activeRequest = liveRequest?.takeIf { it.sessionId == request.sessionId } ?: request
     val currentSources by rememberUpdatedState(activeRequest.sources)
@@ -643,103 +645,157 @@ fun MobilePlayerScreen(
             }
         )
 
-        MobilePlayerOverlay(
-            title = activeRequest.title,
-            subtitle = activeRequest.subtitle,
-            activeSourceLabel = selectedSource?.label,
-            positionMs = positionMs,
-            durationMs = durationMs,
-            isPlaying = isPlaying,
-            isBuffering = (buffering || loadingEpisode) && !ended && errorMessage == null,
-            errorMessage = errorMessage ?: if (activeRequest.sources.isEmpty()) {
-                stringResource(R.string.player_error_no_source)
-            } else {
-                null
-            },
-            controlsVisible = controlsVisible,
-            inPipMode = inPipMode,
-            hasNextEpisode = nextEpisode != null,
-            hasEpisodes = activeRequest.seasonEpisodes.isNotEmpty(),
-            nextCountdownSec = nextCountdown,
-            activeSegment = activeSegment,
-            nightModeStatus = nightModeStatus,
-            playbackSpeed = settings.playbackSpeed,
-            seekFeedbackText = seekFeedback,
-            gestureHud = gestureHud,
-            onBack = onClose,
-            onTogglePlayPause = ::togglePlayPause,
-            onSeekBy = ::seekBy,
-            onSeekTo = ::seekTo,
-            onSkipSegment = { activeSegment?.let { seekTo(it.endMs) } },
-            onOpenSheet = { sheet ->
-                if (ended) nextCancelled = true
-                activeSheet = sheet
-                showControls()
-            },
-            onToggleNightMode = {
-                container.preferences.setNightMode(!settings.nightMode)
-                showControls()
-            },
-            onToggleOrientation = {
-                landscapePreferred = !landscapePreferred
-                showControls()
-            },
-            onEnterPip = onEnterPip,
-            onNextEpisode = { nextEpisode?.let(::switchToEpisode) },
-            onCancelNextCountdown = { nextCancelled = true },
-            onRetry = {
-                failedIds = emptySet()
-                selectedSource?.let { startSource(it, positionMs, true) }
+        // Lokalen ExoPlayer pausieren, sobald eine Google-Cast-Sitzung aktiv ist
+        val activeCast = castState.activeSession
+        LaunchedEffect(activeCast != null) {
+            if (activeCast != null && player.playWhenReady) {
+                player.pause()
             }
-        )
+        }
 
-        // Auswahl-Bottom-Sheets (Quellen, Tempo, Tonspur, Untertitel, Episoden)
-        activeSheet?.let { sheet ->
-            val (sheetTitle, options) = when (sheet) {
-                MobilePlayerSheet.SOURCES -> stringResource(R.string.player_sources) to activeRequest.sources.map { source ->
-                    val suffix = if (source.id in failedIds) " (fehlgeschlagen)" else ""
-                    MobileTrackOption(
-                        id = source.id,
-                        label = source.label + suffix,
-                        selected = source.id == selectedSource?.id
-                    ) {
-                        failedIds = emptySet()
-                        startSource(source, if (ended) 0L else positionMs, true)
-                    }
-                }
-                MobilePlayerSheet.SPEED -> stringResource(R.string.player_speed) to PlaybackSpeedOptions.map { (value, label) ->
-                    MobileTrackOption(
-                        id = "speed_$value",
-                        label = label,
-                        selected = abs(settings.playbackSpeed - value) < 0.01f
-                    ) {
-                        container.preferences.setPlaybackSpeed(value)
-                        player.setPlaybackParameters(PlaybackParameters(value))
-                    }
-                }
-                MobilePlayerSheet.AUDIO -> stringResource(R.string.player_audio) to buildTrackOptions(player, tracks, C.TRACK_TYPE_AUDIO)
-                MobilePlayerSheet.SUBTITLES -> stringResource(R.string.player_subtitles) to buildTrackOptions(player, tracks, C.TRACK_TYPE_TEXT)
-                MobilePlayerSheet.EPISODES -> stringResource(R.string.player_episodes) to activeRequest.seasonEpisodes.map { ep ->
-                    val isCurrent = activeRequest.activeEpisode?.seasonNumber == ep.seasonNumber &&
-                        activeRequest.activeEpisode?.episodeNumber == ep.episodeNumber
-                    val code = "S${ep.seasonNumber.toString().padStart(2, '0')}E${ep.episodeNumber.toString().padStart(2, '0')}"
-                    MobileTrackOption(
-                        id = "ep_${ep.seasonNumber}_${ep.episodeNumber}",
-                        label = "$code · ${ep.name}",
-                        selected = isCurrent
-                    ) {
-                        if (!isCurrent) switchToEpisode(ep)
-                    }
-                }
-            }
-            PlayerSelectionSheet(
-                title = sheetTitle,
-                options = options,
-                onDismiss = {
-                    activeSheet = null
+        if (activeCast != null && !inPipMode) {
+            ActiveCastPlayerSurface(
+                session = activeCast,
+                onBack = onClose,
+                onOpenDevices = { activeSheet = MobilePlayerSheet.CAST },
+                onTogglePlayPause = container.castManager::togglePlayPauseCast,
+                onSeekBy = container.castManager::seekCastBy,
+                onSeekTo = container.castManager::seekCastTo,
+                onDisconnect = container.castManager::disconnectCast
+            )
+        } else {
+            MobilePlayerOverlay(
+                title = activeRequest.title,
+                subtitle = activeRequest.subtitle,
+                activeSourceLabel = selectedSource?.label,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                isPlaying = isPlaying,
+                isBuffering = (buffering || loadingEpisode) && !ended && errorMessage == null,
+                isCasting = activeCast != null,
+                errorMessage = errorMessage ?: if (activeRequest.sources.isEmpty()) {
+                    stringResource(R.string.player_error_no_source)
+                } else {
+                    null
+                },
+                controlsVisible = controlsVisible,
+                inPipMode = inPipMode,
+                hasNextEpisode = nextEpisode != null,
+                hasEpisodes = activeRequest.seasonEpisodes.isNotEmpty(),
+                nextCountdownSec = nextCountdown,
+                activeSegment = activeSegment,
+                nightModeStatus = nightModeStatus,
+                playbackSpeed = settings.playbackSpeed,
+                seekFeedbackText = seekFeedback,
+                gestureHud = gestureHud,
+                onBack = onClose,
+                onTogglePlayPause = ::togglePlayPause,
+                onSeekBy = ::seekBy,
+                onSeekTo = ::seekTo,
+                onSkipSegment = { activeSegment?.let { seekTo(it.endMs) } },
+                onOpenSheet = { sheet ->
+                    if (ended) nextCancelled = true
+                    activeSheet = sheet
                     showControls()
+                },
+                onToggleNightMode = {
+                    container.preferences.setNightMode(!settings.nightMode)
+                    showControls()
+                },
+                onToggleOrientation = {
+                    landscapePreferred = !landscapePreferred
+                    showControls()
+                },
+                onEnterPip = onEnterPip,
+                onNextEpisode = { nextEpisode?.let(::switchToEpisode) },
+                onCancelNextCountdown = { nextCancelled = true },
+                onRetry = {
+                    failedIds = emptySet()
+                    selectedSource?.let { startSource(it, positionMs, true) }
                 }
             )
+        }
+
+        // Auswahl-Bottom-Sheets (Cast, Quellen, Tempo, Tonspur, Untertitel, Episoden)
+        activeSheet?.let { sheet ->
+            if (sheet == MobilePlayerSheet.CAST) {
+                MobileCastSheet(
+                    castState = castState,
+                    onStartDiscovery = container.castManager::startDiscovery,
+                    onStopDiscovery = container.castManager::stopDiscovery,
+                    onSelectDevice = { device ->
+                        val activeIdx = activeRequest.sources.indexOfFirst { it.id == selectedSource?.id }
+                            .takeIf { it >= 0 } ?: 0
+                        val payload = CastMediaPayload(
+                            title = activeRequest.title,
+                            subtitle = activeRequest.subtitle.orEmpty(),
+                            artworkUrl = activeRequest.libraryItem.artwork,
+                            sources = activeRequest.sources,
+                            activeSourceIndex = activeIdx,
+                            positionMs = positionMs.coerceAtLeast(0L)
+                        )
+                        container.castManager.castToDevice(device, payload) {
+                            player.pause()
+                        }
+                    },
+                    onTogglePlayPause = container.castManager::togglePlayPauseCast,
+                    onSeekBy = container.castManager::seekCastBy,
+                    onSeekTo = container.castManager::seekCastTo,
+                    onDisconnect = container.castManager::disconnectCast,
+                    onDismiss = {
+                        activeSheet = null
+                        container.castManager.clearStatusMessage()
+                        showControls()
+                    }
+                )
+            } else {
+                val (sheetTitle, options) = when (sheet) {
+                    MobilePlayerSheet.SOURCES -> stringResource(R.string.player_sources) to activeRequest.sources.map { source ->
+                        val suffix = if (source.id in failedIds) " (fehlgeschlagen)" else ""
+                        MobileTrackOption(
+                            id = source.id,
+                            label = source.label + suffix,
+                            selected = source.id == selectedSource?.id
+                        ) {
+                            failedIds = emptySet()
+                            startSource(source, if (ended) 0L else positionMs, true)
+                        }
+                    }
+                    MobilePlayerSheet.SPEED -> stringResource(R.string.player_speed) to PlaybackSpeedOptions.map { (value, label) ->
+                        MobileTrackOption(
+                            id = "speed_$value",
+                            label = label,
+                            selected = abs(settings.playbackSpeed - value) < 0.01f
+                        ) {
+                            container.preferences.setPlaybackSpeed(value)
+                            player.setPlaybackParameters(PlaybackParameters(value))
+                        }
+                    }
+                    MobilePlayerSheet.AUDIO -> stringResource(R.string.player_audio) to buildTrackOptions(player, tracks, C.TRACK_TYPE_AUDIO)
+                    MobilePlayerSheet.SUBTITLES -> stringResource(R.string.player_subtitles) to buildTrackOptions(player, tracks, C.TRACK_TYPE_TEXT)
+                    MobilePlayerSheet.EPISODES -> stringResource(R.string.player_episodes) to activeRequest.seasonEpisodes.map { ep ->
+                        val isCurrent = activeRequest.activeEpisode?.seasonNumber == ep.seasonNumber &&
+                            activeRequest.activeEpisode?.episodeNumber == ep.episodeNumber
+                        val code = "S${ep.seasonNumber.toString().padStart(2, '0')}E${ep.episodeNumber.toString().padStart(2, '0')}"
+                        MobileTrackOption(
+                            id = "ep_${ep.seasonNumber}_${ep.episodeNumber}",
+                            label = "$code · ${ep.name}",
+                            selected = isCurrent
+                        ) {
+                            if (!isCurrent) switchToEpisode(ep)
+                        }
+                    }
+                    MobilePlayerSheet.CAST -> "" to emptyList()
+                }
+                PlayerSelectionSheet(
+                    title = sheetTitle,
+                    options = options,
+                    onDismiss = {
+                        activeSheet = null
+                        showControls()
+                    }
+                )
+            }
         }
     }
 }

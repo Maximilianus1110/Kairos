@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -83,7 +85,8 @@ enum class MobilePlayerSheet {
     SPEED,
     AUDIO,
     SUBTITLES,
-    EPISODES
+    EPISODES,
+    CAST
 }
 
 data class GestureHudFeedback(
@@ -112,6 +115,7 @@ fun MobilePlayerOverlay(
     durationMs: Long,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    isCasting: Boolean,
     errorMessage: String?,
     controlsVisible: Boolean,
     inPipMode: Boolean,
@@ -160,7 +164,7 @@ fun MobilePlayerOverlay(
                         )
                     )
             ) {
-                // Obere Leiste: Zurück, Titel, Quelle, Drehen, PiP
+                // Obere Leiste: Zurück, Titel, Quelle, Cast, Drehen, PiP
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -194,6 +198,12 @@ fun MobilePlayerOverlay(
                             )
                         }
                     }
+                    KairosIconButton(
+                        icon = if (isCasting) Icons.Outlined.CastConnected else Icons.Outlined.Cast,
+                        contentDescription = stringResource(R.string.player_cast),
+                        tint = if (isCasting) KairosColors.PrimaryLight else KairosColors.TextPrimary,
+                        onClick = { onOpenSheet(MobilePlayerSheet.CAST) }
+                    )
                     KairosIconButton(
                         icon = Icons.Outlined.ScreenRotation,
                         contentDescription = stringResource(R.string.player_rotate),

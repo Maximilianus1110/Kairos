@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package de.kairos.tv
 
 import android.app.AlertDialog
@@ -18,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -49,11 +53,15 @@ private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
 @Composable
 internal fun MainActivity.TvPreferences(
     modifier: Modifier,
+    navBackFocus: FocusRequester,
+    isTopNav: Boolean,
     sync: AndroidSyncRepository,
     prefs: KairosPreferences,
     settings: KairosSettingsSnapshot,
     tmdb: TmdbClient,
     providers: List<ProviderDescriptor>,
+    tokenRefreshKey: Int = 0,
+    onOpenQrSetup: () -> Unit,
     onCatalogInvalidated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -63,6 +71,10 @@ internal fun MainActivity.TvPreferences(
     var connecting by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var hasGhToken by remember { mutableStateOf(hasUpdateToken()) }
+
+    LaunchedEffect(tokenRefreshKey) {
+        hasGhToken = hasUpdateToken()
+    }
 
     val enabledProvidersCount = providers.count { it.id !in settings.disabledProviderIds }
     val visibleCategoriesCount = settings.homeSectionOrder.count { it !in settings.hiddenHomeSections }
@@ -108,7 +120,8 @@ internal fun MainActivity.TvPreferences(
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                SettingsTab.entries.forEach { tab ->
+                val tabs = SettingsTab.entries
+                tabs.forEachIndexed { idx, tab ->
                     val subtitle = when (tab) {
                         SettingsTab.DESIGN -> settings.tvUiStyle.displayTitle()
                         SettingsTab.PLAYBACK -> "Tempo ${formatSpeedLabel(settings.playbackSpeed)}"
@@ -122,6 +135,15 @@ internal fun MainActivity.TvPreferences(
                         tab = tab,
                         subtitle = subtitle,
                         selected = activeTab == tab,
+                        modifier = Modifier.focusProperties {
+                            left = if (!isTopNav) navBackFocus else FocusRequester.Cancel
+                            if (idx == 0) {
+                                up = if (isTopNav) navBackFocus else FocusRequester.Cancel
+                            }
+                            if (idx == tabs.lastIndex) {
+                                down = FocusRequester.Cancel
+                            }
+                        },
                         onSelect = { activeTab = tab }
                     )
                 }
@@ -310,6 +332,19 @@ internal fun MainActivity.TvPreferences(
                     }
 
                     SettingsTab.ACCOUNTS -> {
+                        item("acc_qr_setup") {
+                            SettingsCard(
+                                "PER SMARTPHONE EINRICHTEN (QR-CODE / WLAN)",
+                                "Sende TMDB-Token, Trakt Client-ID/Secret, GitHub-Token, Update-Branch und DNS bequem über den Smartphone-Browser im selben WLAN direkt ans TV."
+                            ) {
+                                TvButton(
+                                    text = "QR-Code öffnen",
+                                    primary = true,
+                                    symbol = TvSymbol.SLIDERS,
+                                    onClick = onOpenQrSetup
+                                )
+                            }
+                        }
                         item("acc_trakt") {
                             SettingsCard(
                                 "TRAKT-SYNCHRONISATION",
@@ -569,6 +604,9 @@ internal fun MainActivity.TvPreferences(
                                                 hasGhToken = hasUpdateToken()
                                             }
                                         }
+                                        TvButton("Per QR-Code senden", symbol = TvSymbol.SLIDERS) {
+                                            onOpenQrSetup()
+                                        }
                                     }
                                 }
                             }
@@ -769,6 +807,7 @@ private fun SettingsCategoryTile(
     tab: SettingsTab,
     subtitle: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onSelect: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -788,7 +827,7 @@ private fun SettingsCategoryTile(
         else -> tvSubtle
     }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .onFocusChanged {
                 focused = it.isFocused
