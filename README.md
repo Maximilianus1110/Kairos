@@ -1,6 +1,12 @@
 # Kairos
 
-Kairos ist eine private Film- und Serien-App für Android Mobile und Android TV bzw. Google TV. Beide Apps laden Kataloge, Suche und Folgeninformationen aus TMDB. Beim Abspielen suchen sie auf dem Gerät nach Medienquellen bei den aktivierten Anbietern. Media3 übernimmt die Wiedergabe der gefundenen URLs.
+Kairos ist eine private Film- und Serien-App für Android Mobile, Android TV, iPhone und iPad. Die Apps laden Kataloge, Suche und Folgeninformationen aus TMDB. Beim Abspielen suchen sie auf dem Gerät nach Medienquellen bei den aktivierten Anbietern. Android nutzt Media3 für die Wiedergabe, iOS und iPadOS nutzen AVPlayer.
+
+## iPhone und iPad
+
+Die native iOS-App läuft ab iOS und iPadOS 17. Mit Windows kannst du die IPA über Sideloadly installieren und die kostenlose Signatur per WLAN verlängern.
+
+**[Download und Windows-Anleitung](docs/ios.md)** · [iOS-Builds](https://github.com/Maximilianus1110/Kairos/actions/workflows/ios.yml?query=branch%3Afeature%2Fios-ipados+is%3Asuccess)
 
 ## Installation auf Android TV / Google TV
 

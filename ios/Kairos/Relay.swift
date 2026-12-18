@@ -120,7 +120,7 @@ actor MediaRelay {
             })
         }
     }
-    private func rewrite(_ text: String, base: URL) -> String {
+    func rewrite(_ text: String, base: URL) -> String {
         text.components(separatedBy:"\n").map { line in
             let trimmed = line.trimmed
             if trimmed.hasPrefix("#") {

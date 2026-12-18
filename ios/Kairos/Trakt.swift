@@ -25,7 +25,8 @@ actor Trakt {
     }
     private var refreshing: Task<Void, Error>?
     private func call(_ path: String, _ id: String, _ body: [String: Any]? = nil, token: String = "") async throws -> JSON {
-        guard let url = URL(string: "https://api.trakt.tv/" + path) else { throw URLError(.badURL) }
+        let base = path.hasPrefix("oauth/") ? "https://auth.trakt.tv/" : "https://api.trakt.tv/"
+        guard let url = URL(string: base + path) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue(id, forHTTPHeaderField: "trakt-api-key")
         request.setValue("2", forHTTPHeaderField: "trakt-api-version")
@@ -33,7 +34,9 @@ actor Trakt {
         if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.httpMethod = "POST"
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            var fields = body
+            if (fields["client_secret"] as? String) == "" { fields.removeValue(forKey:"client_secret") }
+            request.httpBody = try JSONSerialization.data(withJSONObject: fields)
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -87,17 +90,43 @@ actor Trakt {
             return try await api(path, body, retry:false)
         }
     }
+    func pages(_ path: String) async throws -> JSON {
+        let join = path.contains("?") ? "&" : "?"
+        var rows = [Any]()
+        for page in 1...50 {
+            let result = try await api(path + join + "page=\(page)&limit=100")
+            guard let items = result.raw as? [Any] else { throw Failure("Trakt lieferte eine ungültige Liste.") }
+            rows.append(contentsOf:items)
+            if items.count < 100 { return JSON(rows) }
+        }
+        throw Failure("Trakt-Liste zu groß. Lokale Daten bleiben erhalten.")
+    }
+    private var episodeIds = [String:Int]()
+    func episodeID(_ record: Record, _ ep: Episode) async throws -> Int {
+        if let value = episodeIds[record.id] { return value }
+        let matches = try await api("search/tmdb/\(record.title.tmdb)?type=show")
+        guard let show = matches.list.first(where: { $0["show"]["ids"]["tmdb"].int == record.title.tmdb }) else { throw Status(code:404) }
+        let series = show["show"]["ids"]["trakt"].int
+        guard series > 0 else { throw Status(code:404) }
+        let result = try await api("shows/\(series)/seasons/\(ep.season)/episodes/\(ep.number)")
+        let number = result["ids"]["trakt"].int
+        guard number > 0 else { throw Status(code:404) }
+        episodeIds[record.id] = number
+        return number
+    }
+
 }
 
 extension Library {
     func sendProgress(_ record: Record, event: String) async {
         var payload: [String: Any] = ["progress":record.fraction * 100]
         let media = ["ids":["tmdb":record.title.tmdb]]
-        if let episode = record.episode {
-            payload["show"] = media
-            payload["episode"] = ["season":episode.season, "number":episode.number]
-        } else { payload["movie"] = media }
         do {
+            if let episode = record.episode {
+                let id = try await Trakt.shared.episodeID(record,episode)
+                payload["episode"] = ["ids":["trakt":id]]
+            } else { payload["movie"] = media }
+            guard data.pending[record.id] == record else { return }
             _ = try await Trakt.shared.api("scrobble/" + event, payload)
             if data.pending[record.id] == record { data.pending[record.id] = nil }
         } catch { syncStatus = error.localizedDescription }
@@ -112,13 +141,16 @@ extension Library {
             for (id, added) in data.changes {
                 guard let number = Int(id.split(separator: "/").last ?? "") else { continue }
                 let body = [id.hasPrefix("tv/") ? "shows" : "movies":[["ids":["tmdb":number]]]]
-                _ = try await api.api(added ? "sync/watchlist" : "sync/watchlist/remove", body)
+                let result = try await api.api(added ? "sync/watchlist" : "sync/watchlist/remove", body)
+                if !result["not_found"][id.hasPrefix("tv/") ? "shows" : "movies"].list.isEmpty {
+                    throw Failure("Ein Titel fehlt bei Trakt. Die Änderung bleibt lokal gespeichert.")
+                }
                 if data.changes[id] == added { data.changes[id] = nil }
             }
-            let remote = try await api.api("sync/watchlist")
-            let playback = try await api.api("sync/playback")
+            let remote = try await api.pages("sync/watchlist")
+            let playback = try await api.pages("sync/playback?extended=full")
             let history = try await api.api("sync/history?limit=100")
-            var known = Dictionary(data.saved.map { ($0.id, $0) }, uniquingKeysWith: { first,_ in first })
+            var known = Dictionary((data.saved + data.history.map(\.title)).map { ($0.id, $0) }, uniquingKeysWith: { first,_ in first })
             var saved = [Title]()
             var updates = [Record]()
             let iso = ISO8601DateFormatter()
@@ -131,9 +163,11 @@ extension Library {
                     guard number > 0 else { continue }
                     var title = Title(tmdb:number,series:!isMovie,name:media["title"].text,year:media["year"].text)
                     title = known[title.id] ?? title
+                    if title.poster.isEmpty && (index == 0 || updates.count < 20), let item = try? await Catalog.shared.detail(title) {
+                        title = item.item
+                    }
+                    known[title.id] = title
                     if index == 0 {
-                        if title.poster.isEmpty, let item = try? await Catalog.shared.detail(title) { title = item.item }
-                        known[title.id] = title
                         saved.append(title)
                         continue
                     }

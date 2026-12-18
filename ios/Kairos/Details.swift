@@ -12,6 +12,7 @@ struct Details: View {
     @State private var episodes = [Episode]()
     @State private var loading = false
     @State private var sheet: Record?
+    @State private var pending: (Record, [Source])?
     var item: Title { info?.item ?? title }
     var listed: Bool { library.data.saved.contains { $0.id == item.id } }
     var selected: Episode? {
@@ -64,8 +65,14 @@ struct Details: View {
                 if !Task.isCancelled { episodes = rows }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
-        .sheet(item:$sheet) { record in
-            SourceList(record:record,episodes:episodes).presentationDetents([.medium,.large])
+        .sheet(item:$sheet,onDismiss:{
+            if let (record, sources) = pending {
+                pending = nil
+                library.play(record.title,record.episode,episodes,chosen:sources)
+            }
+        }) { record in
+            SourceList(record:record) { sources in pending = (record,sources) }
+                .presentationDetents([.medium,.large])
         }
     }
     var summary: some View {
@@ -155,12 +162,12 @@ struct Resolution {
                 }
             }
         }
-        finished = true
+        if !Task.isCancelled { finished = true }
     }
 }
 struct SourceList: View {
     let record: Record
-    let episodes: [Episode]
+    let choose: ([Source]) -> Void
     @EnvironmentObject var library: Library
     @Environment(\.dismiss) var dismiss
     @StateObject private var search = SearchSession()
@@ -174,8 +181,8 @@ struct SourceList: View {
                 ForEach(search.streams) { source in
                     Button(source.name) {
                         let remaining = search.streams.filter { $0.id != source.id }
+                        choose([source] + remaining)
                         dismiss()
-                        library.play(record.title,record.episode,episodes,chosen:[source] + remaining)
                     }
                 }
                 Section("Anbieter") {

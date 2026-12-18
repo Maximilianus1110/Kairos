@@ -39,6 +39,10 @@ struct Skip: Identifiable {
     @Published var playing = false
     @Published var segments = [Skip]()
     @Published var ready = false
+    @Published var audio: AVMediaSelectionGroup?
+    @Published var subtitles: AVMediaSelectionGroup?
+    private var tracks: Task<Void,Never>?
+    private var awaitingMore = false
     private var failed = Set<String>()
     private var resume = 0.0
     private var lastSave = Date()
@@ -96,8 +100,9 @@ struct Skip: Identifiable {
                 }
             }
         }
+        awaitingMore = chosen.isEmpty
         if let first = chosen.first { select(first); return }
-        picking = UserDefaults.standard.bool(forKey:"ask")
+        picking = picking || UserDefaults.standard.bool(forKey:"ask")
         let requested = record
         resolution = Task {
             await search.resolve(requested,disabled:library.data.disabled) { [weak self] sources in
@@ -105,7 +110,9 @@ struct Skip: Identifiable {
                 self.list = sources
                 if self.current == nil && !self.picking { self.advance() }
             }
-            if !Task.isCancelled && current == nil { advance() }
+            guard !Task.isCancelled else { return }
+            awaitingMore = false
+            if current == nil { advance() }
         }
     }
     func select(_ source: Source) {
@@ -125,6 +132,13 @@ struct Skip: Identifiable {
                 try Task.checkCancellation()
                 let item = AVPlayerItem(url:url)
                 av.replaceCurrentItem(with:item)
+                tracks = Task {
+                    let sound = try? await item.asset.loadMediaSelectionGroup(for:.audible)
+                    let text = try? await item.asset.loadMediaSelectionGroup(for:.legible)
+                    guard !Task.isCancelled, av.currentItem === item else { return }
+                    audio = sound
+                    subtitles = text
+                }
                 observation = item.observe(\.status,options:[.initial,.new]) { [weak self] item,_ in
                     Task { @MainActor in
                         guard let self, self.av.currentItem === item else { return }
@@ -163,7 +177,7 @@ struct Skip: Identifiable {
     func advance() {
         if let source = list.first(where:{ !failed.contains($0.id) }) {
             if !picking { select(source) }
-        } else if search.finished || resolution == nil {
+        } else if !awaitingMore {
             problem = list.isEmpty ? "Keine abspielbare Quelle gefunden." : "Die verfügbaren Quellen konnten nicht abgespielt werden."
             picking = true
         }
@@ -185,7 +199,10 @@ struct Skip: Identifiable {
     }
     private func tick(_ seconds: Double) {
         guard ready, seconds.isFinite, !closed else { return }
-        if record.duration == 0 { restore(av.currentItem?.duration.seconds ?? 0) }
+        if record.duration == 0 {
+            restore(av.currentItem?.duration.seconds ?? 0)
+            return
+        }
         record.position = max(0,seconds)
         playing = av.rate != 0
         if playing && Date().timeIntervalSince(lastSave) >= 15 { save("") }
@@ -216,6 +233,8 @@ struct Skip: Identifiable {
     }
     func resetItem() {
         ready = false; playing = false
+        tracks?.cancel()
+        audio = nil; subtitles = nil
         observation?.invalidate()
         if let end { NotificationCenter.default.removeObserver(end) }
         if let stalled { NotificationCenter.default.removeObserver(stalled) }

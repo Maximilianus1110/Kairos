@@ -54,3 +54,35 @@ final class KairosTests: XCTestCase {
         XCTAssertNil(Title.read(JSON(["id":42,"media_type":"person","name":"Ada"]),series:false))
     }
 }
+
+extension KairosTests {
+    func testPlaylistRouting() async throws {
+        let relay = MediaRelay()
+        let source = Source(url:URL(string:"https://cdn.example.org/path/master.m3u8")!,provider:"A",label:"HLS")
+        let local = try await relay.start(source)
+        let manifest = """
+        #EXTM3U
+        #EXT-X-MAP:URI="init.mp4"
+        session.m3u8
+        https://cdn.example.org/path/session.m3u8
+        http://127.0.0.1/private
+        """
+        let lines = await relay.rewrite(manifest,base:source.url).components(separatedBy:"\n")
+        await relay.stop()
+        XCTAssertEqual(local.host,"127.0.0.1")
+        XCTAssertEqual(lines.count,5)
+        XCTAssertTrue(lines[1].contains("http://127.0.0.1:"))
+        XCTAssertEqual(lines[2],lines[3])
+        XCTAssertTrue(lines[2].hasSuffix(".m3u8"))
+        XCTAssertEqual(lines[4],"about:blank")
+    }
+
+    @MainActor func testNoProviderEnabled() async {
+        let session = SearchSession()
+        let disabled = Set(Provider.allCases.map(\.id))
+        await session.resolve(Record(title:title),disabled:disabled)
+        XCTAssertTrue(session.finished)
+        XCTAssertTrue(session.streams.isEmpty)
+        XCTAssertTrue(session.checks.isEmpty)
+    }
+}

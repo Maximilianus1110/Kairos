@@ -119,7 +119,7 @@ struct Cinema: View {
                     Button("Quellen") { session.picking = true }
                     Menu("Tempo") {
                         ForEach([0.75,1,1.25,1.5,1.75,2],id:\.self) { value in
-                            Button(String(format:"%.2g×",value)) { speed = value; if session.playing { session.play() } }
+                            Button(String(format:"%.2f×",value)) { speed = value; if session.playing { session.play() } }
                         }
                     }
                     trackMenu("Tonspur",.audible)
@@ -154,7 +154,7 @@ struct Cinema: View {
         }
     }
     @ViewBuilder func trackMenu(_ name: String,_ type: AVMediaCharacteristic) -> some View {
-        if let item = session.av.currentItem, let group = item.asset.mediaSelectionGroup(forMediaCharacteristic:type) {
+        if let item = session.av.currentItem, let group = (type == .audible ? session.audio : session.subtitles) {
             Menu(name) {
                 if group.allowsEmptySelection { Button("Aus") { item.select(nil,in:group) } }
                 ForEach(group.options.indices,id:\.self) { i in Button(group.options[i].displayName) { item.select(group.options[i],in:group) } }
