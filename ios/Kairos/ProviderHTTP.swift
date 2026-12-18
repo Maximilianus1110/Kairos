@@ -7,13 +7,17 @@ enum ResolverDNS: String, CaseIterable {
     func apply() {
         let context = NWParameters.PrivacyContext.default
         let host: String
+        let servers: [String]
         switch self {
-        case .cloudflare: host = "cloudflare-dns.com"
-        case .google: host = "dns.google"
-        case .quad9: host = "dns.quad9.net"
+        case .cloudflare: host = "cloudflare-dns.com"; servers = ["1.1.1.1","1.0.0.1"]
+        case .google: host = "dns.google"; servers = ["8.8.8.8","8.8.4.4"]
+        case .quad9: host = "dns.quad9.net"; servers = ["9.9.9.9","149.112.112.112"]
         case .system: context.requireEncryptedNameResolution(false, fallbackResolver:nil); return
         }
-        context.requireEncryptedNameResolution(true,fallbackResolver:.https(URL(string:"https://\(host)/dns-query")!))
+        let endpoints = servers.map { NWEndpoint.hostPort(host: NWEndpoint.Host($0), port: 443) }
+        let resolver = NWParameters.PrivacyContext.ResolverConfiguration.https(
+            URL(string: "https://\(host)/dns-query")!, serverAddresses: endpoints)
+        context.requireEncryptedNameResolution(true, fallbackResolver: resolver)
     }
 }
 

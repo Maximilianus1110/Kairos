@@ -51,7 +51,7 @@ final class TVFinder: NSObject, ObservableObject, NetServiceBrowserDelegate, Net
     }
     func netServiceDidResolveAddress(_ sender:NetService) {
         for data in sender.addresses ?? [] where data.count >= MemoryLayout<sockaddr_in>.size {
-            var address = data.withUnsafeBytes { $0.loadUnaligned(as:sockaddr_in.self) }
+            let address = data.withUnsafeBytes { $0.loadUnaligned(as:sockaddr_in.self) }
             guard address.sin_family == AF_INET else { continue }
             let host = String(cString:inet_ntoa(address.sin_addr))
             if LAN.privateIP(host) && (1024...65535).contains(sender.port) {

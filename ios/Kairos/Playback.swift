@@ -21,7 +21,7 @@ struct Skip: Identifiable {
     var id: String { name }
 }
 
-@MainActor final class Playback: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
+@MainActor final class Playback: NSObject, ObservableObject, @preconcurrency AVPictureInPictureControllerDelegate {
     let av = AVPlayer()
     let layer: AVPlayerLayer
     var pip: AVPictureInPictureController?
