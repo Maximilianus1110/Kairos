@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class
+)
 
 package de.kairos.tv
 
@@ -28,6 +31,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.kairos.shared.catalog.TmdbClient
 import de.kairos.shared.model.SourceSelectionMode
@@ -38,6 +42,65 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val DEFAULT_TV_SPEEDS = listOf(0.75f, 0.95f, 1.0f, 1.25f, 1.5f)
+
+private data class SettingsThemePalette(
+    val cardBg: Color,
+    val cardBorder: Color,
+    val cardRadius: Dp,
+    val tileBg: Color,
+    val tileSelectedBg: Color,
+    val tileSelectedBorder: Color,
+    val tileFocusBorder: Color,
+    val accentText: Color,
+    val pillButtons: Boolean
+)
+
+private fun settingsPaletteFor(style: TvUiStyle): SettingsThemePalette = when (style) {
+    TvUiStyle.CLASSIC -> SettingsThemePalette(
+        cardBg = tvSurfaceGlass,
+        cardBorder = tvBorder,
+        cardRadius = 16.dp,
+        tileBg = tvSurfaceGlass,
+        tileSelectedBg = tvPrimary.copy(alpha = 0.22f),
+        tileSelectedBorder = tvPrimary.copy(alpha = 0.65f),
+        tileFocusBorder = tvPrimaryLight,
+        accentText = tvPrimaryLight,
+        pillButtons = false
+    )
+    TvUiStyle.SPOTLIGHT_EXPAND -> SettingsThemePalette(
+        cardBg = Color(0xFF111824).copy(alpha = 0.90f),
+        cardBorder = Color.White.copy(alpha = 0.11f),
+        cardRadius = 14.dp,
+        tileBg = Color.White.copy(alpha = 0.04f),
+        tileSelectedBg = Color.White.copy(alpha = 0.15f),
+        tileSelectedBorder = Color.White.copy(alpha = 0.40f),
+        tileFocusBorder = Color.White,
+        accentText = Color.White,
+        pillButtons = true
+    )
+    TvUiStyle.CINEMA_CARD -> SettingsThemePalette(
+        cardBg = Color(0xFF141C2B).copy(alpha = 0.92f),
+        cardBorder = tvPrimary.copy(alpha = 0.26f),
+        cardRadius = 20.dp,
+        tileBg = Color(0xFF121A28).copy(alpha = 0.85f),
+        tileSelectedBg = tvPrimary.copy(alpha = 0.20f),
+        tileSelectedBorder = tvPrimaryLight.copy(alpha = 0.55f),
+        tileFocusBorder = Color.White,
+        accentText = tvPrimaryLight,
+        pillButtons = true
+    )
+    TvUiStyle.HORIZON -> SettingsThemePalette(
+        cardBg = Color.White.copy(alpha = 0.055f),
+        cardBorder = Color.White.copy(alpha = 0.12f),
+        cardRadius = 16.dp,
+        tileBg = Color.Transparent,
+        tileSelectedBg = Color.White.copy(alpha = 0.12f),
+        tileSelectedBorder = tvPrimaryLight.copy(alpha = 0.55f),
+        tileFocusBorder = tvPrimaryLight,
+        accentText = tvPrimaryLight,
+        pillButtons = true
+    )
+}
 
 private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
     DESIGN("Design & Layout", TvSymbol.SLIDERS),
@@ -50,7 +113,7 @@ private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
 }
 
 /**
- * 2-Spalten-Einstellungen (Split-Pane) inkl. Live-Design-Auswahl für 4 TV-Oberflächenstile.
+ * Stil-adaptive 2-Spalten-Einstellungen (vollständig scrollbar & D-Pad-erreichbar).
  */
 @Composable
 internal fun MainActivity.TvPreferences(
@@ -76,13 +139,16 @@ internal fun MainActivity.TvPreferences(
     var hasGhToken by remember { mutableStateOf(hasUpdateToken()) }
     var rightPaneHasFocus by remember { mutableStateOf(false) }
 
+    val palette = remember(settings.tvUiStyle) { settingsPaletteFor(settings.tvUiStyle) }
     val tabFocusRequesters = remember { SettingsTab.entries.associateWith { FocusRequester() } }
     val rightPaneFocus = remember { FocusRequester() }
+    val categoryListState = rememberLazyListState()
     val detailListState = rememberLazyListState()
     val activeTabFocus = tabFocusRequesters.getValue(activeTab)
 
     LaunchedEffect(activeTab) {
         detailListState.scrollToItem(0)
+        categoryListState.animateScrollToItem(SettingsTab.entries.indexOf(activeTab).coerceAtLeast(0))
     }
 
     LaunchedEffect(tokenRefreshKey) {
@@ -104,18 +170,18 @@ internal fun MainActivity.TvPreferences(
     val enabledProvidersCount = providers.count { it.id !in settings.disabledProviderIds }
     val visibleCategoriesCount = settings.homeSectionOrder.count { it !in settings.hiddenHomeSections }
 
-    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                TvLabel("Einstellungen", 34, weight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TvLabel("Einstellungen", 30, weight = FontWeight.Bold)
                 TvLabel(
                     "Kairos TV v${BuildConfig.VERSION_NAME} · ${settings.tvUiStyle.displayTitle()}",
-                    14,
-                    color = tvPrimaryLight,
+                    13,
+                    color = palette.accentText,
                     weight = FontWeight.Medium
                 )
             }
@@ -126,7 +192,7 @@ internal fun MainActivity.TvPreferences(
                         .clip(RoundedCornerShape(12.dp))
                         .background(tvPrimary.copy(alpha = 0.18f))
                         .border(1.dp, tvPrimary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
                 ) {
                     TvLabel(notice, 13, color = tvPrimaryLight, lines = 2, weight = FontWeight.Medium)
                 }
@@ -137,15 +203,17 @@ internal fun MainActivity.TvPreferences(
             Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Linke Kategorie-Spalte: Klick rechts springt nahtlos in die Untereinstellungen
-            Column(
-                Modifier
-                    .width(260.dp)
+            // Linke Kategorie-Spalte: scrollbar (LazyColumn), damit alle 7 Kategorien jederzeit anwählbar sind
+            val tabs = SettingsTab.entries
+            LazyColumn(
+                state = categoryListState,
+                modifier = Modifier
+                    .width(264.dp)
                     .fillMaxHeight(),
+                contentPadding = PaddingValues(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                val tabs = SettingsTab.entries
-                tabs.forEachIndexed { idx, tab ->
+                itemsIndexed(tabs, key = { _, t -> t.name }) { idx, tab ->
                     val subtitle = when (tab) {
                         SettingsTab.DESIGN -> settings.tvUiStyle.displayTitle()
                         SettingsTab.PLAYBACK -> "Tempo ${formatSpeedLabel(settings.playbackSpeed)}"
@@ -160,6 +228,7 @@ internal fun MainActivity.TvPreferences(
                         tab = tab,
                         subtitle = subtitle,
                         selected = activeTab == tab,
+                        palette = palette,
                         modifier = Modifier
                             .then(if (activeTab == tab) Modifier.focusRequester(entryFocus) else Modifier)
                             .focusRequester(tabRequester)
@@ -189,7 +258,7 @@ internal fun MainActivity.TvPreferences(
                     .weight(1f)
                     .fillMaxHeight()
                     .onFocusChanged { rightPaneHasFocus = it.hasFocus },
-                contentPadding = PaddingValues(bottom = 36.dp),
+                contentPadding = PaddingValues(bottom = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (activeTab) {
@@ -197,7 +266,8 @@ internal fun MainActivity.TvPreferences(
                         item("design_head") {
                             SettingsCard(
                                 "TV-OBERFLÄCHENSTIL WÄHLEN",
-                                "Wechsle jederzeit live zwischen 4 kompletten TV-Layouts – alle nutzen die neuen TMDB-ClearLogo-Titelbanner."
+                                "Wechsle jederzeit live zwischen 4 kompletten TV-Layouts – inkl. passendem Einstellungs-Look & ClearLogo-Bannern.",
+                                palette = palette
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     TvUiStyle.entries.chunked(2).forEachIndexed { rowIdx, pair ->
@@ -209,6 +279,7 @@ internal fun MainActivity.TvPreferences(
                                                 ThemeStylePreviewCard(
                                                     style = style,
                                                     selected = settings.tvUiStyle == style,
+                                                    palette = palette,
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .detailEntry(
@@ -232,13 +303,18 @@ internal fun MainActivity.TvPreferences(
                         item("pb_behavior") {
                             SettingsCard(
                                 "WIEDERGABE-VERHALTEN",
-                                "Steuere Autoplay, Nachtmodus und ob vor dem Start automatisch gespielt oder die Quellenliste geöffnet wird."
+                                "Steuere Autoplay, Nachtmodus und ob vor dem Start automatisch gespielt oder die Quellenliste geöffnet wird.",
+                                palette = palette
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     TvButton(
                                         text = if (settings.autoPlayNext) "Autoplay nächste Folge · Ein" else "Autoplay nächste Folge · Aus",
                                         modifier = Modifier.detailEntry(isFirst = true, isLeftEdge = true),
                                         selected = settings.autoPlayNext,
+                                        pill = palette.pillButtons,
                                         symbol = TvSymbol.NEXT
                                     ) {
                                         prefs.setAutoPlayNext(!settings.autoPlayNext)
@@ -246,16 +322,21 @@ internal fun MainActivity.TvPreferences(
                                     TvButton(
                                         text = if (settings.nightMode) "Nachtmodus · Ein" else "Nachtmodus · Aus",
                                         selected = settings.nightMode,
+                                        pill = palette.pillButtons,
                                         symbol = TvSymbol.MOON
                                     ) {
                                         prefs.setNightMode(!settings.nightMode)
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     TvButton(
                                         text = "Direkt starten (empfohlen)",
                                         modifier = Modifier.detailEntry(isLeftEdge = true),
                                         selected = settings.sourceSelectionMode == SourceSelectionMode.AUTO_PLAY,
+                                        pill = palette.pillButtons,
                                         symbol = TvSymbol.PLAY
                                     ) {
                                         prefs.setSourceSelectionMode(SourceSelectionMode.AUTO_PLAY)
@@ -263,6 +344,7 @@ internal fun MainActivity.TvPreferences(
                                     TvButton(
                                         text = "Immer zuerst Quelle wählen",
                                         selected = settings.sourceSelectionMode == SourceSelectionMode.ALWAYS_ASK,
+                                        pill = palette.pillButtons,
                                         symbol = TvSymbol.SOURCES
                                     ) {
                                         prefs.setSourceSelectionMode(SourceSelectionMode.ALWAYS_ASK)
@@ -273,15 +355,20 @@ internal fun MainActivity.TvPreferences(
                         item("pb_speed") {
                             SettingsCard(
                                 "STANDARD-GESCHWINDIGKEIT",
-                                "Legt das Standard-Wiedergabetempo fest (jederzeit auch live im Player-OSD über das Tempo-Symbol änderbar)."
+                                "Legt das Standard-Wiedergabetempo fest (jederzeit auch live im Player-OSD über das Tempo-Symbol änderbar).",
+                                palette = palette
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     DEFAULT_TV_SPEEDS.forEachIndexed { idx, speed ->
                                         val active = kotlin.math.abs(settings.playbackSpeed - speed) < 0.01f
                                         TvButton(
                                             text = formatSpeedLabel(speed),
                                             modifier = if (idx == 0) Modifier.detailEntry(isLeftEdge = true) else Modifier,
                                             selected = active,
+                                            pill = palette.pillButtons,
                                             onClick = { prefs.setPlaybackSpeed(speed) }
                                         )
                                     }
@@ -294,11 +381,13 @@ internal fun MainActivity.TvPreferences(
                         item("home_head") {
                             SettingsCard(
                                 "STARTSEITE-KATEGORIEN",
-                                "$visibleCategoriesCount von ${settings.homeSectionOrder.size} Kategorien aktiv. Blende Reihen ein/aus oder ändere ihre Reihenfolge."
+                                "$visibleCategoriesCount von ${settings.homeSectionOrder.size} Kategorien aktiv. Blende Reihen ein/aus oder ändere ihre Reihenfolge.",
+                                palette = palette
                             ) {
                                 TvButton(
                                     text = "Standard-Reihenfolge wiederherstellen",
                                     modifier = Modifier.detailEntry(isFirst = true, isLeftEdge = true),
+                                    pill = palette.pillButtons,
                                     symbol = TvSymbol.REPLAY
                                 ) {
                                     prefs.resetHomeSections()
@@ -311,9 +400,9 @@ internal fun MainActivity.TvPreferences(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(tvSurfaceGlass)
-                                    .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(palette.cardRadius))
+                                    .background(palette.cardBg)
+                                    .border(1.dp, palette.cardBorder, RoundedCornerShape(palette.cardRadius))
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -329,12 +418,14 @@ internal fun MainActivity.TvPreferences(
                                     text = if (isVisible) "Sichtbar" else "Aus",
                                     modifier = Modifier.detailEntry(isLeftEdge = true),
                                     selected = isVisible,
+                                    pill = palette.pillButtons,
                                     symbol = if (isVisible) TvSymbol.EYE else TvSymbol.EYE_SLASH
                                 ) {
                                     prefs.setHomeSectionVisible(sectionId, !isVisible)
                                 }
                                 TvButton(
                                     text = "Hoch",
+                                    pill = palette.pillButtons,
                                     symbol = TvSymbol.ARROW_UP,
                                     enabled = index > 0
                                 ) {
@@ -342,6 +433,7 @@ internal fun MainActivity.TvPreferences(
                                 }
                                 TvButton(
                                     text = "Runter",
+                                    pill = palette.pillButtons,
                                     symbol = TvSymbol.ARROW_DOWN,
                                     enabled = index < settings.homeSectionOrder.lastIndex
                                 ) {
@@ -355,7 +447,8 @@ internal fun MainActivity.TvPreferences(
                         item("net_dns") {
                             SettingsCard(
                                 "VERSCHLÜSSELTES DNS (DNS-OVER-HTTPS)",
-                                "Löst xStream-Anbieter und Video-CDNs über verschlüsseltes DoH direkt in der App auf – umgeht typische Provider-DNS-Sperren ohne Router-Eingriff."
+                                "Löst xStream-Anbieter und Video-CDNs über verschlüsseltes DoH direkt in der App auf – umgeht typische Provider-DNS-Sperren ohne Router-Eingriff.",
+                                palette = palette
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     KairosDnsMode.entries.forEachIndexed { idx, mode ->
@@ -366,6 +459,7 @@ internal fun MainActivity.TvPreferences(
                                                 .fillMaxWidth()
                                                 .detailEntry(isFirst = idx == 0, isLeftEdge = true),
                                             selected = active,
+                                            pill = palette.pillButtons,
                                             symbol = if (active) TvSymbol.SHIELD else TvSymbol.SLIDERS
                                         ) {
                                             prefs.setDnsMode(mode)
@@ -381,12 +475,14 @@ internal fun MainActivity.TvPreferences(
                         item("acc_qr_setup") {
                             SettingsCard(
                                 "PER SMARTPHONE EINRICHTEN (QR-CODE / WLAN)",
-                                "Sende TMDB-Token, Trakt Client-ID/Secret, GitHub-Token, Update-Branch und DNS bequem über den Smartphone-Browser im selben WLAN direkt ans TV."
+                                "Sende TMDB-Token, Trakt Client-ID/Secret, GitHub-Token, Update-Branch und DNS bequem über den Smartphone-Browser im selben WLAN direkt ans TV.",
+                                palette = palette
                             ) {
                                 TvButton(
                                     text = "QR-Code öffnen",
                                     modifier = Modifier.detailEntry(isFirst = true, isLeftEdge = true),
                                     primary = true,
+                                    pill = palette.pillButtons,
                                     symbol = TvSymbol.SLIDERS,
                                     onClick = onOpenQrSetup
                                 )
@@ -396,14 +492,19 @@ internal fun MainActivity.TvPreferences(
                             SettingsCard(
                                 "TRAKT-SYNCHRONISATION",
                                 if (connected) "Verbunden · Merkliste und Wiedergabefortschritt werden mit deinem Trakt-Konto abgeglichen."
-                                else "Verbinde deine eigene Trakt-Anwendung (Client-ID & Client-Secret), um Merkliste & Verlauf zwischen Handy und TV zu synchronisieren."
+                                else "Verbinde deine eigene Trakt-Anwendung (Client-ID & Client-Secret), um Merkliste & Verlauf zwischen Handy und TV zu synchronisieren.",
+                                palette = palette
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     TvButton(
                                         text = if (connected) "Jetzt synchronisieren" else "Trakt verbinden",
                                         modifier = Modifier.detailEntry(isLeftEdge = true),
                                         primary = !connected,
                                         selected = connected,
+                                        pill = palette.pillButtons,
                                         symbol = TvSymbol.REFRESH
                                     ) {
                                         if (connecting) return@TvButton
@@ -462,7 +563,7 @@ internal fun MainActivity.TvPreferences(
                                         }
                                     }
                                     if (connected) {
-                                        TvButton("Trakt trennen", symbol = TvSymbol.CLOSE) {
+                                        TvButton("Trakt trennen", pill = palette.pillButtons, symbol = TvSymbol.CLOSE) {
                                             scope.launch {
                                                 sync.disconnectTrakt()
                                                 notice = "Trakt-Verbindung getrennt."
@@ -477,12 +578,14 @@ internal fun MainActivity.TvPreferences(
                             SettingsCard(
                                 "THE MOVIE DATABASE (TMDB)",
                                 if (settings.hasCustomTmdbToken) "Eigener TMDB-Token verschlüsselt gespeichert."
-                                else "TMDB liefert deutsche Titel, Beschreibungen, Filmlogos, Staffeln & Empfehlungen."
+                                else "TMDB liefert deutsche Titel, Beschreibungen, Filmlogos, Staffeln & Empfehlungen.",
+                                palette = palette
                             ) {
                                 TvButton(
                                     text = if (settings.hasCustomTmdbToken) "TMDB-Token ändern" else "TMDB-Token eintragen",
                                     modifier = Modifier.detailEntry(isLeftEdge = true),
                                     selected = settings.hasEffectiveTmdbToken,
+                                    pill = palette.pillButtons,
                                     symbol = TvSymbol.CHECK
                                 ) {
                                     promptForValue(
@@ -519,7 +622,8 @@ internal fun MainActivity.TvPreferences(
                         item("prov_head") {
                             SettingsCard(
                                 "CLIENTSEITIGE XSTREAM-ANBIETER",
-                                "$enabledProvidersCount von ${providers.size} Anbietern aktiv. Deaktiviere langsame oder unerwünschte Quellen."
+                                "$enabledProvidersCount von ${providers.size} Anbietern aktiv. Deaktiviere langsame oder unerwünschte Quellen.",
+                                palette = palette
                             ) {}
                         }
                         itemsIndexed(providers, key = { _, p -> "prov:${p.id}" }) { index, provider ->
@@ -527,9 +631,9 @@ internal fun MainActivity.TvPreferences(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(tvSurfaceGlass)
-                                    .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(palette.cardRadius))
+                                    .background(palette.cardBg)
+                                    .border(1.dp, palette.cardBorder, RoundedCornerShape(palette.cardRadius))
                                     .padding(horizontal = 16.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -551,6 +655,7 @@ internal fun MainActivity.TvPreferences(
                                     text = if (enabled) "Aktiv" else "Deaktiviert",
                                     modifier = Modifier.detailEntry(isFirst = index == 0, isLeftEdge = true),
                                     selected = enabled,
+                                    pill = palette.pillButtons,
                                     symbol = if (enabled) TvSymbol.CHECK else TvSymbol.CLOSE
                                 ) {
                                     prefs.toggleProvider(provider.id, !enabled)
@@ -573,9 +678,13 @@ internal fun MainActivity.TvPreferences(
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 SettingsCard(
                                     "UPDATE-KANAL (GIT-BRANCH)",
-                                    "Wähle, von welchem GitHub-Branch Kairos TV automatische Builds aus GitHub Actions bezieht (main = Stabil, dev = Vorschau)."
+                                    "Wähle, von welchem GitHub-Branch Kairos TV automatische Builds aus GitHub Actions bezieht (main = Stabil, dev = Vorschau).",
+                                    palette = palette
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
                                         availableBranches.forEachIndexed { idx, branch ->
                                             val label = when (branch) {
                                                 "main" -> "main · Stabil"
@@ -587,6 +696,7 @@ internal fun MainActivity.TvPreferences(
                                                 text = label,
                                                 modifier = if (idx == 0) Modifier.detailEntry(isFirst = true, isLeftEdge = true) else Modifier,
                                                 selected = active,
+                                                pill = palette.pillButtons,
                                                 symbol = if (active) TvSymbol.CHECK else TvSymbol.SLIDERS
                                             ) {
                                                 prefs.setUpdateBranch(branch)
@@ -595,6 +705,7 @@ internal fun MainActivity.TvPreferences(
                                         }
                                         TvButton(
                                             text = if (loadingBranches) "Lade …" else "Branches laden",
+                                            pill = palette.pillButtons,
                                             symbol = TvSymbol.REFRESH,
                                             enabled = !loadingBranches
                                         ) {
@@ -613,11 +724,12 @@ internal fun MainActivity.TvPreferences(
 
                                 SettingsCard(
                                     "KAIROS TV IN-APP-UPDATER",
-                                    "Lädt signierte Builds direkt aus GitHub Actions für den gewählten Branch „${settings.updateBranch}“ inkl. Signaturprüfung."
+                                    "Lädt signierte Builds direkt aus GitHub Actions für den gewählten Branch „${settings.updateBranch}“ inkl. Signaturprüfung.",
+                                    palette = palette
                                 ) {
-                                    Row(
+                                    FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         TvGlassPill(
                                             text = "Installiert: v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})",
@@ -633,11 +745,15 @@ internal fun MainActivity.TvPreferences(
                                             symbolColor = if (hasGhToken) tvSuccess else tvWarning
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
                                         TvButton(
                                             text = if (updateInProgress) "Prüfe ${settings.updateBranch} …" else "Update suchen (${settings.updateBranch})",
                                             modifier = Modifier.detailEntry(isLeftEdge = true),
                                             primary = true,
+                                            pill = palette.pillButtons,
                                             symbol = TvSymbol.DOWNLOAD,
                                             enabled = !updateInProgress
                                         ) {
@@ -651,12 +767,12 @@ internal fun MainActivity.TvPreferences(
                                                 }
                                             }
                                         }
-                                        TvButton("GitHub-Token", symbol = TvSymbol.SHIELD) {
+                                        TvButton("GitHub-Token", pill = palette.pillButtons, symbol = TvSymbol.SHIELD) {
                                             editUpdateToken {
                                                 hasGhToken = hasUpdateToken()
                                             }
                                         }
-                                        TvButton("Per QR-Code senden", symbol = TvSymbol.SLIDERS) {
+                                        TvButton("Per QR-Code senden", pill = palette.pillButtons, symbol = TvSymbol.SLIDERS) {
                                             onOpenQrSetup()
                                         }
                                     }
@@ -674,17 +790,18 @@ internal fun MainActivity.TvPreferences(
 private fun ThemeStylePreviewCard(
     style: TvUiStyle,
     selected: Boolean,
+    palette: SettingsThemePalette,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(palette.cardRadius)
     val bg = when {
         focused -> tvPlayFill
-        selected -> tvPrimary.copy(alpha = 0.18f)
-        else -> tvBackground.copy(alpha = 0.72f)
+        selected -> palette.tileSelectedBg
+        else -> tvBackground.copy(alpha = 0.62f)
     }
-    val titleColor = if (focused) tvOnPlay else if (selected) tvPrimaryLight else tvText
+    val titleColor = if (focused) tvOnPlay else if (selected) palette.accentText else tvText
     val descColor = if (focused) tvOnPlay.copy(alpha = 0.76f) else tvMuted
 
     Column(
@@ -693,8 +810,8 @@ private fun ThemeStylePreviewCard(
             .clip(shape)
             .background(bg)
             .border(
-                width = if (focused) 2.dp else if (selected) 1.5.dp else 1.dp,
-                color = if (focused) tvPrimaryLight else if (selected) tvPrimary else tvBorder,
+                width = if (focused) 2.2.dp else if (selected) 1.5.dp else 1.dp,
+                color = if (focused) palette.tileFocusBorder else if (selected) palette.tileSelectedBorder else palette.cardBorder,
                 shape = shape
             )
             .clickable(role = Role.Button, onClick = onClick)
@@ -859,20 +976,21 @@ private fun SettingsCategoryTile(
     tab: SettingsTab,
     subtitle: String,
     selected: Boolean,
+    palette: SettingsThemePalette,
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
     onEnterDetail: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (palette.pillButtons) 14.dp else 12.dp)
     val bg = when {
         focused -> tvPlayFill
-        selected -> tvPrimary.copy(alpha = 0.22f)
-        else -> tvSurfaceGlass
+        selected -> palette.tileSelectedBg
+        else -> palette.tileBg
     }
     val titleColor = when {
         focused -> tvOnPlay
-        selected -> tvPrimaryLight
+        selected -> palette.accentText
         else -> tvText
     }
     val subColor = when {
@@ -889,16 +1007,16 @@ private fun SettingsCategoryTile(
             .clip(shape)
             .background(bg)
             .border(
-                width = if (focused || selected) 1.5.dp else 1.dp,
+                width = if (focused) 2.dp else if (selected) 1.5.dp else 1.dp,
                 color = when {
-                    focused -> tvPrimaryLight
-                    selected -> tvPrimary.copy(alpha = 0.65f)
-                    else -> tvBorder.copy(alpha = 0.75f)
+                    focused -> palette.tileFocusBorder
+                    selected -> palette.tileSelectedBorder
+                    else -> palette.cardBorder
                 },
                 shape = shape
             )
             .clickable(role = Role.Button, onClick = onEnterDetail)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -914,19 +1032,21 @@ private fun SettingsCategoryTile(
 private fun SettingsCard(
     title: String,
     subtitle: String,
+    palette: SettingsThemePalette,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = RoundedCornerShape(palette.cardRadius)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(tvSurfaceGlass)
-            .border(1.dp, tvBorder, RoundedCornerShape(16.dp))
-            .padding(22.dp),
+            .clip(shape)
+            .background(palette.cardBg)
+            .border(1.dp, palette.cardBorder, shape)
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TvLabel(title, 12, color = tvPrimaryLight, weight = FontWeight.Bold)
+            TvLabel(title, 12, color = palette.accentText, weight = FontWeight.Bold)
             TvLabel(subtitle, 14, color = tvMuted, lines = 3)
         }
         content()

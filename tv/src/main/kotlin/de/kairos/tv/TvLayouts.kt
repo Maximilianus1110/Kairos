@@ -4,15 +4,16 @@ package de.kairos.tv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,6 +30,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -343,74 +345,67 @@ internal fun TvSpotlightExpandBrowse(
                         contentPadding = PaddingValues(top = 4.dp, bottom = 42.dp)
                     ) {
                         itemsIndexed(displayShelves, key = { _, shelf -> shelf.id }) { row, shelf ->
-                            val rowState = rememberLazyListState()
-                            val rowSpotlight = spotlight?.takeIf { focusedRowIdx == row }
-                                ?: shelf.entries.firstOrNull()?.takeIf { focusedRowIdx == row }
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                TvLabel(shelf.title, 20, weight = FontWeight.Bold)
-                                LazyRow(
-                                    state = rowState,
-                                    modifier = Modifier.focusGroup(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    contentPadding = PaddingValues(end = 56.dp, top = 4.dp, bottom = 4.dp)
-                                ) {
-                                    itemsIndexed(shelf.entries, key = { _, e -> "${shelf.id}:${e.key}" }) { index, entry ->
-                                        val key = "${section.name}/${shelf.id}/${entry.key}"
-                                        val request = remember { FocusRequester() }
-                                        DisposableEffect(key) {
-                                            activeRequesters[key] = request
-                                            onDispose { activeRequesters.remove(key, request) }
-                                        }
-                                        val first = row == 0 && index == 0 && section != TvSection.SEARCH
-                                        val entryLogo = entry.tmdbId?.let { logoCache["${entry.kind.routeValue}:$it"] }
-                                        ExpandingSpotlightCard(
-                                            entry = entry,
-                                            logoUrl = entryLogo,
-                                            alwaysWide = shelf.wide,
-                                            modifier = Modifier
-                                                .then(if (first) Modifier.focusRequester(content) else Modifier)
-                                                .focusRequester(request)
-                                                .focusProperties {
-                                                    if (index == 0) left = FocusRequester.Cancel
-                                                    if (index == shelf.entries.lastIndex) right = FocusRequester.Cancel
-                                                    if (row == 0 && section != TvSection.SEARCH) up = topNav
-                                                    if (row == displayShelves.lastIndex) down = FocusRequester.Cancel
-                                                },
-                                            onFocused = {
-                                                focusedRowIdx = row
-                                                spotlight = entry
-                                                activeKey = key
-                                                scope.launch {
-                                                    rowState.animateScrollToItem(index)
-                                                }
-                                                if (index >= shelf.entries.size - 4) onLoadMoreShelf(shelf.id)
-                                            },
-                                            onClick = { onEntry(entry) }
-                                        )
-                                    }
-                                }
+                            val rowKey = "${section.name}/${shelf.id}"
+                            val rowRequester = remember { FocusRequester() }
+                            DisposableEffect(rowKey) {
+                                activeRequesters[rowKey] = rowRequester
+                                onDispose { activeRequesters.remove(rowKey, rowRequester) }
+                            }
+                            val firstRow = row == 0 && section != TvSection.SEARCH
+                            val isActiveRow = focusedRowIdx == row
+                            val rowSpotlight = spotlight?.takeIf { isActiveRow }
+                                ?: shelf.entries.firstOrNull()?.takeIf { isActiveRow }
 
-                                if (rowSpotlight != null) {
-                                    val metaLine = buildList {
-                                        rowSpotlight.genres.firstOrNull()?.let(::add)
-                                        if (rowSpotlight.year.isNotBlank()) add(rowSpotlight.year)
-                                        if (rowSpotlight.voteAverage >= 0.5) {
-                                            add("★ " + String.format(Locale.GERMAN, "%.1f", rowSpotlight.voteAverage))
-                                        }
-                                        if (rowSpotlight.subtitle != null && rowSpotlight.subtitle != rowSpotlight.year) {
-                                            add(rowSpotlight.subtitle)
-                                        }
-                                    }.joinToString("  •  ")
-                                    Column(
-                                        Modifier.padding(top = 2.dp, end = 48.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        if (metaLine.isNotBlank()) {
-                                            TvLabel(metaLine, 14, color = tvText, weight = FontWeight.Bold)
-                                        }
-                                        val desc = rowSpotlight.overview.ifBlank { rowSpotlight.title }
-                                        TvLabel(desc, 15, Modifier.widthIn(max = 660.dp), color = tvMuted, lines = 2)
+                            SpotlightExpandRow(
+                                shelf = shelf,
+                                rowFocused = isActiveRow && !navHasFocus,
+                                logoCache = logoCache,
+                                modifier = Modifier
+                                    .then(if (firstRow) Modifier.focusRequester(content) else Modifier)
+                                    .focusRequester(rowRequester)
+                                    .focusProperties {
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        if (row == 0 && section != TvSection.SEARCH) up = topNav
+                                        if (row == displayShelves.lastIndex) down = FocusRequester.Cancel
+                                    },
+                                onRowFocused = { entry ->
+                                    focusedRowIdx = row
+                                    spotlight = entry
+                                    activeKey = rowKey
+                                    scope.launch {
+                                        shelvesState.animateScrollToItem(row)
                                     }
+                                },
+                                onSelectionChanged = { entry, index ->
+                                    focusedRowIdx = row
+                                    spotlight = entry
+                                    activeKey = rowKey
+                                    if (index >= shelf.entries.size - 4) onLoadMoreShelf(shelf.id)
+                                },
+                                onClickEntry = onEntry
+                            )
+
+                            if (rowSpotlight != null) {
+                                val metaLine = buildList {
+                                    rowSpotlight.genres.firstOrNull()?.let(::add)
+                                    if (rowSpotlight.year.isNotBlank()) add(rowSpotlight.year)
+                                    if (rowSpotlight.voteAverage >= 0.5) {
+                                        add("★ " + String.format(Locale.GERMAN, "%.1f", rowSpotlight.voteAverage))
+                                    }
+                                    if (rowSpotlight.subtitle != null && rowSpotlight.subtitle != rowSpotlight.year) {
+                                        add(rowSpotlight.subtitle)
+                                    }
+                                }.joinToString("  •  ")
+                                Column(
+                                    Modifier.padding(top = 8.dp, end = 48.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (metaLine.isNotBlank()) {
+                                        TvLabel(metaLine, 14, color = tvText, weight = FontWeight.Bold)
+                                    }
+                                    val desc = rowSpotlight.overview.ifBlank { rowSpotlight.title }
+                                    TvLabel(desc, 15, Modifier.widthIn(max = 660.dp), color = tvMuted, lines = 2)
                                 }
                             }
                         }
@@ -421,120 +416,265 @@ internal fun TvSpotlightExpandBrowse(
     }
 }
 
+/**
+ * Fixiertes Netflix-TV-Karussell für „Spotlight Expand“:
+ * - Position 0: großer 16:9-Slot an Stelle 1, normale Poster rechts daneben.
+ * - Ab Position 1 (n >= 1): Fokus-Position bleibt fest an Stelle 2 verankert (1 Poster links sichtbar),
+ *   nur der Katalog schiebt durch – inkl. sanfter 90 % -> 100 % End-Animation ohne Breiten-Ruckeln.
+ * - Beim Wechsel in eine andere Kategorie/Reihe springt die Reihe immer auf Position 1 (Index 0).
+ */
 @Composable
-private fun ExpandingSpotlightCard(
-    entry: TvCardItem,
-    logoUrl: String?,
-    alwaysWide: Boolean,
+private fun SpotlightExpandRow(
+    shelf: TvShelf,
+    rowFocused: Boolean,
+    logoCache: Map<String, String?>,
     modifier: Modifier,
-    onFocused: () -> Unit,
-    onClick: () -> Unit
+    onRowFocused: (TvCardItem) -> Unit,
+    onSelectionChanged: (TvCardItem, Int) -> Unit,
+    onClickEntry: (TvCardItem) -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val expanded = focused || alwaysWide
-    val width by animateDpAsState(
-        targetValue = if (expanded) 374.dp else 144.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "expandCardWidth"
+    val entries = shelf.entries
+    if (entries.isEmpty()) return
+
+    var selectedIndex by remember(shelf.id) { mutableIntStateOf(0) }
+    var hasFocus by remember { mutableStateOf(false) }
+
+    // Bei jedem Kategoriewechsel (Reihe verlässt Fokus) sauber auf Position 1 zurücksetzen
+    LaunchedEffect(rowFocused) {
+        if (!rowFocused) {
+            selectedIndex = 0
+        }
+    }
+
+    val safeIndex = selectedIndex.coerceIn(0, entries.lastIndex)
+    val activeEntry = entries[safeIndex]
+    val anchoredAtSecond = safeIndex >= 1
+
+    // Sichtbares Fenster: bei Index 0 ab 0, ab Index 1 genau 1 Poster links (safeIndex - 1) + Fokus an Slot 2
+    val windowStart = if (anchoredAtSecond) safeIndex - 1 else 0
+    val visibleCount = 6
+
+    val slot0Width by animateDpAsState(
+        targetValue = when {
+            hasFocus && !anchoredAtSecond -> 374.dp
+            shelf.wide -> 220.dp
+            else -> 144.dp
+        },
+        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+        label = "spotlightSlot0Width"
     )
-    val height = 210.dp
-    val shape = RoundedCornerShape(12.dp)
-    val image = if (expanded) entry.backdropUrl ?: entry.posterUrl else entry.posterUrl ?: entry.backdropUrl
+    val slot1Width by animateDpAsState(
+        targetValue = when {
+            hasFocus && anchoredAtSecond -> 374.dp
+            shelf.wide -> 220.dp
+            else -> 144.dp
+        },
+        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+        label = "spotlightSlot1Width"
+    )
 
-    Box(
-        modifier
-            .width(width)
-            .height(height)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (focused) onFocused()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TvLabel(shelf.title, 20, weight = FontWeight.Bold)
+            if (hasFocus) {
+                TvLabel("${safeIndex + 1} / ${entries.size}", 12, color = tvPrimaryLight, weight = FontWeight.Bold)
             }
-            .clip(shape)
-            .background(tvSurface)
-            .clickable(role = Role.Button, onClick = onClick)
-    ) {
-        TvArtwork(image, Modifier.fillMaxSize(), wide = expanded)
+        }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.45f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = if (expanded) 0.88f else 0.72f)
-                        )
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 4.dp)
+                .onFocusChanged { state ->
+                    val nowFocused = state.isFocused
+                    if (nowFocused && !hasFocus) {
+                        hasFocus = true
+                        onRowFocused(entries[selectedIndex.coerceIn(0, entries.lastIndex)])
+                    } else if (!nowFocused && hasFocus) {
+                        hasFocus = false
+                    }
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.DirectionRight -> {
+                            if (selectedIndex < entries.lastIndex) {
+                                selectedIndex++
+                                onSelectionChanged(entries[selectedIndex], selectedIndex)
+                            }
+                            true
+                        }
+                        Key.DirectionLeft -> {
+                            if (selectedIndex > 0) {
+                                selectedIndex--
+                                onSelectionChanged(entries[selectedIndex], selectedIndex)
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .clickable(role = Role.Button) { onClickEntry(activeEntry) }
+                .focusable(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (slot in 0 until visibleCount) {
+                val entryIndex = windowStart + slot
+                if (entryIndex > entries.lastIndex) break
+                val item = entries[entryIndex]
+                val isSpotlightSlot = hasFocus && (
+                    (!anchoredAtSecond && slot == 0) ||
+                        (anchoredAtSecond && slot == 1)
                     )
-                )
-        )
+                val slotWidth = when (slot) {
+                    0 -> slot0Width
+                    1 -> slot1Width
+                    else -> if (shelf.wide) 220.dp else 144.dp
+                }
 
-        if (expanded) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, end = 120.dp, bottom = 14.dp)
-            ) {
-                TvTitleOrLogo(
-                    title = entry.title,
-                    logoUrl = logoUrl,
-                    maxLogoWidth = 200.dp,
-                    maxLogoHeight = 56.dp,
-                    fallbackSize = 24,
-                    maxTitleWidth = 230.dp
-                )
-            }
-            Row(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (entry.voteAverage >= 0.5) {
-                    TvGlassPill(
-                        text = String.format(Locale.GERMAN, "%.1f", entry.voteAverage),
-                        symbol = TvSymbol.STAR,
-                        symbolColor = tvWarning
+                if (isSpotlightSlot) {
+                    val entryLogo = item.tmdbId?.let { logoCache["${item.kind.routeValue}:$it"] }
+                    AnchoredSpotlightCard(
+                        entry = item,
+                        logoUrl = entryLogo,
+                        width = slotWidth,
+                        focused = true
+                    )
+                } else {
+                    CompactPosterCard(
+                        entry = item,
+                        width = slotWidth,
+                        wide = shelf.wide,
+                        dimmed = hasFocus && slot == 0 && anchoredAtSecond
                     )
                 }
             }
-        } else {
-            TvLabel(
-                text = entry.title,
-                size = 13,
-                color = tvText,
-                weight = FontWeight.Bold,
-                lines = 2,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-            )
         }
+    }
+}
 
-        if (entry.seen) {
+/**
+ * Verankerte 16:9-Spotlight-Kachel mit sanfter End-Animation (letzte 10 %: 90 % -> 100 % Einrasten)
+ * und Crossfade, sodass beim Weiterschalten kein Breiten-Ruckeln entsteht.
+ */
+@Composable
+private fun AnchoredSpotlightCard(
+    entry: TvCardItem,
+    logoUrl: String?,
+    width: androidx.compose.ui.unit.Dp,
+    focused: Boolean
+) {
+    val height = 210.dp
+    val shape = RoundedCornerShape(12.dp)
+    val settle = remember { Animatable(1f) }
+
+    LaunchedEffect(entry.key) {
+        settle.snapTo(0.90f)
+        settle.animateTo(
+            targetValue = 1.0f,
+            animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val progress = ((settle.value - 0.90f) / 0.10f).coerceIn(0f, 1f)
+
+    Box(
+        Modifier
+            .width(width)
+            .height(height)
+            .shadow(18.dp, shape, ambientColor = tvPrimary.copy(alpha = 0.4f), spotColor = Color.Black)
+            .clip(shape)
+            .background(tvSurface)
+    ) {
+        Crossfade(
+            targetState = entry,
+            animationSpec = tween(175, easing = FastOutSlowInEasing),
+            label = "spotlightCrossfade"
+        ) { current ->
+            val image = current.backdropUrl ?: current.posterUrl
             Box(
                 Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(tvSuccess),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = settle.value
+                        scaleY = settle.value
+                        alpha = 0.78f + 0.22f * progress
+                    }
             ) {
-                ArcticIcon(TvSymbol.CHECK, color = tvOnPlay, size = 11)
-            }
-        }
+                TvArtwork(image, Modifier.fillMaxSize(), wide = true)
 
-        entry.progress?.takeIf { it > 0.01f }?.let { progress ->
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Color.Black.copy(alpha = 0.75f))
-            ) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(tvProgressGradient))
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.42f to Color.Transparent,
+                                    1.0f to Color.Black.copy(alpha = 0.90f)
+                                )
+                            )
+                        )
+                )
+
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 16.dp, end = 108.dp, bottom = 14.dp)
+                ) {
+                    TvTitleOrLogo(
+                        title = current.title,
+                        logoUrl = if (current.key == entry.key) logoUrl else null,
+                        maxLogoWidth = 210.dp,
+                        maxLogoHeight = 58.dp,
+                        fallbackSize = 24,
+                        maxTitleWidth = 236.dp
+                    )
+                }
+
+                if (current.voteAverage >= 0.5) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp)
+                    ) {
+                        TvGlassPill(
+                            text = String.format(Locale.GERMAN, "%.1f", current.voteAverage),
+                            symbol = TvSymbol.STAR,
+                            symbolColor = tvWarning
+                        )
+                    }
+                }
+
+                if (current.seen) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(tvSuccess),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ArcticIcon(TvSymbol.CHECK, color = tvOnPlay, size = 11)
+                    }
+                }
+
+                current.progress?.takeIf { it > 0.01f }?.let { prog ->
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(Color.Black.copy(alpha = 0.75f))
+                    ) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(prog.coerceIn(0f, 1f)).background(tvProgressGradient))
+                    }
+                }
             }
         }
 
@@ -546,6 +686,81 @@ private fun ExpandingSpotlightCard(
                     color = if (focused) Color.White else tvBorder.copy(alpha = 0.35f),
                     shape = shape
                 )
+        )
+    }
+}
+
+@Composable
+private fun CompactPosterCard(
+    entry: TvCardItem,
+    width: androidx.compose.ui.unit.Dp,
+    wide: Boolean,
+    dimmed: Boolean
+) {
+    val height = 210.dp
+    val shape = RoundedCornerShape(12.dp)
+    val image = if (wide) entry.backdropUrl ?: entry.posterUrl else entry.posterUrl ?: entry.backdropUrl
+
+    Box(
+        Modifier
+            .width(width)
+            .height(height)
+            .graphicsLayer { alpha = if (dimmed) 0.72f else 1f }
+            .clip(shape)
+            .background(tvSurface)
+    ) {
+        TvArtwork(image, Modifier.fillMaxSize(), wide = wide)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.78f)
+                        )
+                    )
+                )
+        )
+        TvLabel(
+            text = entry.title,
+            size = 13,
+            color = tvText,
+            weight = FontWeight.Bold,
+            lines = 2,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        )
+        if (entry.seen) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(tvSuccess),
+                contentAlignment = Alignment.Center
+            ) {
+                ArcticIcon(TvSymbol.CHECK, color = tvOnPlay, size = 10)
+            }
+        }
+        entry.progress?.takeIf { it > 0.01f }?.let { prog ->
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.Black.copy(alpha = 0.75f))
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(prog.coerceIn(0f, 1f)).background(tvProgressGradient))
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .border(1.dp, tvBorder.copy(alpha = 0.35f), shape)
         )
     }
 }
