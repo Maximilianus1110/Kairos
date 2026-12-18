@@ -83,6 +83,19 @@ class StreamMatcherTest {
     }
 
     @Test
+    fun prioritizesVoeWithinSameLanguageTier() {
+        val sources = listOf(
+            ResolvedMediaSource("1", "s", "Serienstream", "Doodstream Deutsch", "Deutsch", "MP4", "https://dood.invalid/1.mp4"),
+            ResolvedMediaSource("2", "s", "Serienstream", "Filemoon Deutsch", "Deutsch", "HLS", "https://filemoon.invalid/1.m3u8"),
+            ResolvedMediaSource("3", "s", "Serienstream", "VOE Englisch", "Englisch", "HLS", "https://voe.invalid/en.m3u8"),
+            ResolvedMediaSource("4", "s", "Serienstream", "VOE Deutsch", "Deutsch", "HLS", "https://voe.invalid/de.m3u8")
+        )
+        val ranked = StreamMatcher.rankSources(sources)
+        assertEquals(listOf("4", "2", "1", "3"), ranked.map { it.id })
+        assertTrue(ranked.first().isPreferred)
+    }
+
+    @Test
     fun matchesArticlesNumeralsAndSubtitles() {
         val candidates = listOf(
             Movie(MediaId("p1", "/1"), "Dune 2", "2024"),
