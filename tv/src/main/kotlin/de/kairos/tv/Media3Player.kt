@@ -117,6 +117,11 @@ internal fun KairosPlayer(
     var menu by remember { mutableStateOf<PlayerMenu?>(null) }
     var countdown by remember { mutableIntStateOf(0) }
     var autoNextCancelled by remember { mutableStateOf(false) }
+    // Spulen auf der Zeitleiste wird erst gesammelt und nach kurzer Pause (oder OK) angewendet,
+    // damit nicht jeder Tastendruck einen eigenen Seek mit Nachladen auslöst.
+    var scrubMs by remember { mutableStateOf<Long?>(null) }
+    var scrubTick by remember { mutableIntStateOf(0) }
+    var timelineFocused by remember { mutableStateOf(false) }
     val videoFocus = remember { FocusRequester() }
 
     fun showControls() {
@@ -136,6 +141,7 @@ internal fun KairosPlayer(
         tracks = Tracks.EMPTY
         countdown = 0
         autoNextCancelled = false
+        scrubMs = null
         val uri = Uri.parse(source.url)
         val http = OkHttpDataSource.Factory(KairosNetworkConfig.mediaClient)
             .setDefaultRequestProperties(source.headers)
@@ -321,6 +327,7 @@ internal fun KairosPlayer(
     BackHandler {
         when {
             menu != null -> menu = null
+            scrubMs != null -> scrubMs = null
             controlsVisible && error == null && !ended -> {
                 controlsVisible = false
                 openOnTimeline = false
@@ -338,6 +345,30 @@ internal fun KairosPlayer(
 
     fun seekBy(deltaMs: Long) = seekTo(player.currentPosition + deltaMs)
 
+    /** Verschiebt die Spul-Vorschau; ohne bekannte Dauer wird direkt gesprungen. */
+    fun scrub(direction: Int, repeatCount: Int) {
+        if (durationMs <= 0L || !player.isCurrentMediaItemSeekable) {
+            seekBy(if (direction < 0) -10_000L else 30_000L)
+            return
+        }
+        val base = scrubMs ?: positionMs
+        scrubMs = (base + direction * scrubStepMs(repeatCount)).coerceIn(0L, durationMs)
+        scrubTick++
+    }
+
+    fun commitScrub() {
+        val target = scrubMs ?: return
+        scrubMs = null
+        seekTo(target)
+    }
+
+    LaunchedEffect(scrubTick) {
+        if (scrubMs != null) {
+            delay(900)
+            commitScrub()
+        }
+    }
+
     fun togglePlayback() {
         showControls()
         when {
@@ -349,6 +380,11 @@ internal fun KairosPlayer(
             player.playWhenReady -> player.pause()
             else -> player.play()
         }
+    }
+
+    fun playNext() {
+        autoNextCancelled = true
+        onNext()
     }
 
     val keepAwake = (playing || buffering) && !ended && error == null
@@ -370,17 +406,32 @@ internal fun KairosPlayer(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { key ->
             if (key.type != KeyEventType.KeyDown || menu != null) return@onPreviewKeyEvent false
             val wasHidden = !controlsVisible
-            if (wasHidden) openOnTimeline = key.key == Key.DirectionLeft || key.key == Key.DirectionRight
+            val okKey = key.key == Key.DirectionCenter || key.key == Key.Enter || key.key == Key.NumPadEnter
+            // Wie bei Netflix: Ist „Intro überspringen“ eingeblendet, löst OK es direkt aus.
+            if (wasHidden && okKey && segment != null) {
+                if (key.nativeKeyEvent.repeatCount == 0) seekTo(segment.endMs)
+                return@onPreviewKeyEvent true
+            }
+            val repeat = key.nativeKeyEvent.repeatCount
+            val seekKey = key.key == Key.DirectionLeft || key.key == Key.DirectionRight ||
+                key.key == Key.MediaRewind || key.key == Key.MediaFastForward
+            if (wasHidden) openOnTimeline = seekKey
             showControls()
             when (key.key) {
                 Key.MediaPlayPause -> { togglePlayback(); true }
-                Key.MediaPlay -> { player.play(); true }
+                Key.MediaPlay -> { if (ended || error != null) togglePlayback() else player.play(); true }
                 Key.MediaPause -> { player.pause(); true }
-                Key.MediaFastForward -> { seekBy(30_000L); true }
-                Key.MediaRewind -> { seekBy(-10_000L); true }
-                Key.DirectionLeft -> if (wasHidden) { seekBy(-10_000L); true } else false
-                Key.DirectionRight -> if (wasHidden) { seekBy(30_000L); true } else false
-                Key.DirectionUp, Key.DirectionDown, Key.DirectionCenter, Key.Enter -> wasHidden
+                Key.MediaFastForward -> { scrub(1, repeat); true }
+                Key.MediaRewind -> { scrub(-1, repeat); true }
+                Key.MediaNext -> { if (hasNext) playNext(); true }
+                Key.DirectionLeft -> if (wasHidden || timelineFocused) { scrub(-1, repeat); true } else false
+                Key.DirectionRight -> if (wasHidden || timelineFocused) { scrub(1, repeat); true } else false
+                // Ausgeblendet: OK pausiert/startet sofort, Hoch/Runter zeigt nur die Steuerung.
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                    if (wasHidden && repeat == 0) togglePlayback()
+                    wasHidden
+                }
+                Key.DirectionUp, Key.DirectionDown -> wasHidden
                 else -> false
             }
         },
@@ -409,6 +460,7 @@ internal fun KairosPlayer(
             source = selectedSource?.label,
             positionMs = positionMs,
             durationMs = durationMs,
+            scrubMs = scrubMs,
             playing = playing,
             loading = buffering && !ended && error == null && sources.isNotEmpty(),
             error = error ?: if (sources.isEmpty()) "Keine abspielbare Quelle gefunden." else null,
@@ -427,22 +479,16 @@ internal fun KairosPlayer(
             onPlayPause = ::togglePlayback,
             onSeek = ::seekBy,
             onSeekTo = ::seekTo,
+            onCommitScrub = ::commitScrub,
+            onTimelineFocus = { timelineFocused = it },
             onSkip = { segment?.let { seekTo(it.endMs) } },
             onMenu = {
                 if (ended) autoNextCancelled = true
                 menu = it
                 showControls()
             },
-            onNightMode = {
-                nightModeRequested = !nightModeRequested
-                onNightModeChanged(nightModeRequested)
-            },
             onCancelNext = { autoNextCancelled = true },
-            onNext = {
-                autoNextCancelled = true
-                onNext()
-            },
-            onClose = onClose,
+            onNext = ::playNext,
         )
         menu?.let { selectedMenu ->
             val options = when (selectedMenu) {
@@ -458,6 +504,25 @@ internal fun KairosPlayer(
                         if (!episode.active) onEpisode(episode.id)
                     }
                 }
+                PlayerMenu.SETTINGS -> listOf(
+                    PlayerOption(
+                        "Wiedergabetempo · " + formatSpeedLabel(currentSpeed),
+                        kotlin.math.abs(currentSpeed - 1.0f) >= 0.01f,
+                        dismiss = false,
+                    ) { menu = PlayerMenu.SPEED },
+                    PlayerOption(
+                        "Nachtmodus · " + when (nightModeStatus) {
+                            NightModeStatus.ACTIVE -> "An"
+                            NightModeStatus.OFF -> "Aus"
+                            NightModeStatus.UNAVAILABLE -> "Nicht verfügbar"
+                        },
+                        nightModeStatus == NightModeStatus.ACTIVE,
+                        dismiss = false,
+                    ) {
+                        nightModeRequested = !nightModeRequested
+                        onNightModeChanged(nightModeRequested)
+                    },
+                )
                 PlayerMenu.SPEED -> TV_SPEED_PRESETS.map { (speed, label) ->
                     PlayerOption(label, kotlin.math.abs(currentSpeed - speed) < 0.01f) {
                         currentSpeed = speed
@@ -468,7 +533,10 @@ internal fun KairosPlayer(
                 PlayerMenu.AUDIO -> playbackTrackOptions(player, tracks, C.TRACK_TYPE_AUDIO)
                 PlayerMenu.SUBTITLES -> playbackTrackOptions(player, tracks, C.TRACK_TYPE_TEXT)
             }
-            PlayerPicker(selectedMenu.title, options) { menu = null; showControls() }
+            // key(): beim Wechsel ins Untermenü (Einstellungen → Tempo) Fokus neu setzen.
+            key(selectedMenu) {
+                PlayerPicker(selectedMenu.title, options) { menu = null; showControls() }
+            }
         }
     }
 }

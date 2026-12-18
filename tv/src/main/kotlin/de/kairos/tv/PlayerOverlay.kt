@@ -3,9 +3,17 @@
 package de.kairos.tv
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +33,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -36,12 +46,19 @@ import androidx.compose.ui.window.DialogProperties
 internal enum class PlayerMenu(val title: String) {
     SOURCES("Quelle wählen"),
     EPISODES("Episode wählen"),
+    SETTINGS("Einstellungen"),
     SPEED("Geschwindigkeit"),
     AUDIO("Tonspur"),
     SUBTITLES("Untertitel"),
 }
 
-internal data class PlayerOption(val label: String, val selected: Boolean, val apply: () -> Unit)
+/** [dismiss] = false hält das Auswahlfenster nach der Aktion offen (z. B. Umschalter oder Untermenü). */
+internal data class PlayerOption(
+    val label: String,
+    val selected: Boolean,
+    val dismiss: Boolean = true,
+    val apply: () -> Unit,
+)
 
 private data class OsdAction(
     val id: String,
@@ -51,12 +68,21 @@ private data class OsdAction(
     val run: () -> Unit,
 )
 
+/** Schrittweite beim Spulen auf der Zeitleiste – beschleunigt, je länger die Taste gehalten wird. */
+internal fun scrubStepMs(repeatCount: Int): Long = when {
+    repeatCount < 4 -> 10_000L
+    repeatCount < 12 -> 30_000L
+    repeatCount < 24 -> 60_000L
+    else -> 120_000L
+}
+
 @Composable
 internal fun PlayerOverlay(
     title: String,
     source: String?,
     positionMs: Long,
     durationMs: Long,
+    scrubMs: Long?,
     playing: Boolean,
     loading: Boolean,
     error: String?,
@@ -75,12 +101,12 @@ internal fun PlayerOverlay(
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
+    onCommitScrub: () -> Unit,
+    onTimelineFocus: (Boolean) -> Unit,
     onSkip: () -> Unit,
     onMenu: (PlayerMenu) -> Unit,
-    onNightMode: () -> Unit,
     onCancelNext: () -> Unit,
     onNext: () -> Unit,
-    onClose: () -> Unit,
 ) {
     val timeline = remember { FocusRequester() }
     val speedChanged = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.01f
@@ -95,7 +121,8 @@ internal fun PlayerOverlay(
         }
     }
 
-    val actions = buildList {
+    // Linke Gruppe: reine Wiedergabesteuerung (wie in der Vorlage: Play · Zurück · Vor).
+    val playbackActions = buildList {
         val label = when {
             ended -> "Von Anfang an"
             error != null -> "Erneut versuchen"
@@ -109,40 +136,41 @@ internal fun PlayerOverlay(
         }
         add(OsdAction("play", label, icon, run = onPlayPause))
         if (!ended && error == null) {
-            add(OsdAction("back", "10 Sekunden zurück", TvSymbol.REWIND) { onSeek(-10_000) })
-            add(OsdAction("forward", "30 Sekunden vor", TvSymbol.FORWARD) { onSeek(30_000) })
+            add(OsdAction("back", "−10 s", TvSymbol.REWIND) { onSeek(-10_000) })
+            add(OsdAction("forward", "+30 s", TvSymbol.FORWARD) { onSeek(30_000) })
         }
         if (hasNext) add(OsdAction("next", "Nächste Folge", TvSymbol.NEXT, run = onNext))
+    }
+    // Rechte Gruppe: Optionen (wie in der Vorlage: Untertitel · Qualität · Einstellungen).
+    val optionActions = buildList {
         if (hasEpisodes) add(OsdAction("episodes", "Episoden", TvSymbol.EPISODES) { onMenu(PlayerMenu.EPISODES) })
         add(OsdAction("sources", "Quellen", TvSymbol.SOURCES) { onMenu(PlayerMenu.SOURCES) })
-        add(OsdAction("speed", "Tempo · $speedText", TvSymbol.SPEED, active = speedChanged) { onMenu(PlayerMenu.SPEED) })
         add(OsdAction("audio", "Tonspur", TvSymbol.AUDIO) { onMenu(PlayerMenu.AUDIO) })
         add(OsdAction("subtitles", "Untertitel", TvSymbol.SUBTITLES) { onMenu(PlayerMenu.SUBTITLES) })
-        if (nightMode != NightModeStatus.UNAVAILABLE) {
-            add(
-                OsdAction(
-                    "night",
-                    if (nightMode == NightModeStatus.ACTIVE) "Nachtmodus an" else "Nachtmodus aus",
-                    TvSymbol.MOON,
-                    nightMode == NightModeStatus.ACTIVE,
-                    onNightMode
-                )
-            )
-        }
-        add(OsdAction("close", "Player schließen", TvSymbol.CLOSE, run = onClose))
+        add(
+            OsdAction(
+                "settings", "Einstellungen", TvSymbol.SETTINGS,
+                active = speedChanged || nightMode == NightModeStatus.ACTIVE,
+            ) { onMenu(PlayerMenu.SETTINGS) }
+        )
     }
+    val actions = playbackActions + optionActions
     val ids = actions.map(OsdAction::id)
     val requesters = remember(ids) { ids.associateWith { FocusRequester() } }
     val primary = requesters.getValue("play")
     val skipFocus = remember { FocusRequester() }
     var focusedId by remember { mutableStateOf("play") }
+    var lastButtonId by remember { mutableStateOf("play") }
     val showCallback by rememberUpdatedState(onShowControls)
     val cancelAuto = countdown > 0
     val hasQuickAction = (segment != null && !ended) || cancelAuto
+    val lastButton = requesters[lastButtonId] ?: primary
 
     LaunchedEffect(visible, menu, ended) {
-        if (!visible) focusedId = "play"
-        else if (menu == null) {
+        if (!visible) {
+            focusedId = "play"
+            lastButtonId = "play"
+        } else if (menu == null) {
             val target = when {
                 (openOnTimeline || focusedId == "timeline") && durationMs > 0L -> timeline
                 focusedId == "quick" && hasQuickAction -> skipFocus
@@ -155,6 +183,12 @@ internal fun PlayerOverlay(
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { showCallback() } })
+
+        // Lade-Ring in der Bildmitte – auch bei ausgeblendeter Steuerung sichtbar.
+        if (loading && error == null) {
+            LoadingRing(Modifier.align(Alignment.Center))
+        }
+
         if (!visible && segment != null) {
             Row(
                 Modifier
@@ -164,10 +198,11 @@ internal fun PlayerOverlay(
                     .clip(RoundedCornerShape(999.dp))
                     .background(tvSurfaceGlass)
                     .border(1.dp, tvPrimaryLight.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 20.dp, vertical = 11.dp),
+                    .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                KeyHint("OK")
                 ArcticIcon(TvSymbol.NEXT, color = tvPrimaryLight, size = 13)
                 TvLabel(segment.label, 14, color = tvText, weight = FontWeight.Bold)
             }
@@ -193,7 +228,8 @@ internal fun PlayerOverlay(
                         TvLabel(title, 28, weight = FontWeight.Bold, lines = 2)
                         val topSub = listOfNotNull(
                             source?.takeIf(String::isNotBlank),
-                            if (speedChanged) "Tempo $speedText" else null
+                            if (speedChanged) "Tempo $speedText" else null,
+                            if (nightMode == NightModeStatus.ACTIVE) "Nachtmodus" else null,
                         ).joinToString("  ·  ")
                         if (topSub.isNotBlank()) {
                             TvLabel(topSub, 14, Modifier.padding(top = 4.dp), color = tvMuted)
@@ -219,14 +255,24 @@ internal fun PlayerOverlay(
                     }
                 }
 
-                // Untere Kino-Leiste mit Timeline & Frosted-Glass-Dock
+                // Großer Glas-Play-Button in der Mitte, solange pausiert ist (Vorlage).
+                AnimatedVisibility(
+                    visible = !playing && !loading && error == null && !ended,
+                    modifier = Modifier.align(Alignment.Center),
+                    enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.8f),
+                    exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.8f),
+                ) {
+                    CenterPlayBadge()
+                }
+
+                // Untere Kino-Leiste: Zeitleiste über voller Breite, darunter die Steuerleiste.
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, tvBackground.copy(alpha = 0.97f))))
-                        .padding(start = 38.dp, top = 60.dp, end = 38.dp, bottom = 26.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(start = 38.dp, top = 48.dp, end = 38.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (hasQuickAction) {
                         val label = if (cancelAuto) "Autoplay abbrechen · $countdown s" else segment!!.label
@@ -235,7 +281,7 @@ internal fun PlayerOverlay(
                             modifier = Modifier
                                 .align(Alignment.End)
                                 .focusRequester(skipFocus)
-                                .focusProperties { down = if (durationMs > 0) timeline else primary },
+                                .focusProperties { down = if (durationMs > 0) timeline else lastButton },
                             primary = !cancelAuto,
                             symbol = if (cancelAuto) TvSymbol.CLOSE else TvSymbol.NEXT,
                             onFocus = { if (it) focusedId = "quick" },
@@ -252,52 +298,68 @@ internal fun PlayerOverlay(
                     }
                     if (durationMs > 0L) {
                         SeekStrip(
-                            positionMs, durationMs, timeline, primary, skipFocus.takeIf { hasQuickAction },
-                            onShowControls, { focusedId = "timeline" }, onSeek, onSeekTo,
+                            position = positionMs,
+                            duration = durationMs,
+                            scrub = scrubMs,
+                            focusRequester = timeline,
+                            down = lastButton,
+                            up = skipFocus.takeIf { hasQuickAction },
+                            onInteraction = onShowControls,
+                            onFocus = { focused ->
+                                if (focused) focusedId = "timeline"
+                                onTimelineFocus(focused)
+                            },
+                            onSeekTo = onSeekTo,
+                            onOk = { if (scrubMs != null) onCommitScrub() else onPlayPause() },
                         )
                     }
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        @Composable
+                        fun ActionButton(action: OsdAction) {
+                            val index = ids.indexOf(action.id)
+                            val leftKey = ids.getOrNull(index - 1)
+                            val rightKey = ids.getOrNull(index + 1)
+                            OsdButton(
+                                action = action,
+                                modifier = Modifier.focusRequester(requesters.getValue(action.id)).focusProperties {
+                                    left = leftKey?.let(requesters::getValue) ?: FocusRequester.Cancel
+                                    right = rightKey?.let(requesters::getValue) ?: FocusRequester.Cancel
+                                    up = when {
+                                        durationMs > 0L -> timeline
+                                        hasQuickAction -> skipFocus
+                                        else -> FocusRequester.Cancel
+                                    }
+                                    down = FocusRequester.Cancel
+                                },
+                                primary = action.id == "play",
+                                onFocus = {
+                                    focusedId = action.id
+                                    lastButtonId = action.id
+                                    onShowControls()
+                                },
+                            )
+                        }
                         Row(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(tvSurfaceGlass)
-                                .border(1.dp, tvBorder.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            actions.forEachIndexed { index, action ->
-                                val leftKey = ids.getOrNull(index - 1)
-                                val rightKey = ids.getOrNull(index + 1)
-                                OsdButton(
-                                    action = action,
-                                    modifier = Modifier.focusRequester(requesters.getValue(action.id)).focusProperties {
-                                        left = leftKey?.let(requesters::getValue) ?: FocusRequester.Cancel
-                                        right = rightKey?.let(requesters::getValue) ?: FocusRequester.Cancel
-                                        up = when {
-                                            durationMs > 0L -> timeline
-                                            hasQuickAction -> skipFocus
-                                            else -> FocusRequester.Cancel
-                                        }
-                                        down = FocusRequester.Cancel
-                                    },
-                                    primary = index == 0,
-                                    onFocus = {
-                                        focusedId = action.id
-                                        onShowControls()
-                                    },
-                                )
+                            playbackActions.forEach { ActionButton(it) }
+                        }
+                        if (durationMs > 0L) {
+                            Row(Modifier.padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TvLabel(timestamp(scrubMs ?: positionMs), 15, color = tvText, weight = FontWeight.Bold)
+                                TvLabel("  /  " + timestamp(durationMs), 15, color = tvSubtle)
                             }
                         }
-
-                        val caption = if (focusedId == "timeline") "Spulen (◄ −10 s / ► +30 s)" else
-                            actions.firstOrNull { it.id == focusedId }?.label.orEmpty()
-                        if (caption.isNotBlank()) {
-                            TvGlassPill(text = caption, textColor = tvText)
+                        Spacer(Modifier.weight(1f))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            optionActions.forEach { ActionButton(it) }
                         }
                     }
                 }
@@ -308,85 +370,123 @@ internal fun PlayerOverlay(
 
 @Composable
 private fun SeekStrip(
-    position: Long, duration: Long, focusRequester: FocusRequester, primary: FocusRequester,
-    quickAction: FocusRequester?, onInteraction: () -> Unit, onFocus: () -> Unit,
-    onSeek: (Long) -> Unit, onSeekTo: (Long) -> Unit,
+    position: Long,
+    duration: Long,
+    scrub: Long?,
+    focusRequester: FocusRequester,
+    down: FocusRequester,
+    up: FocusRequester?,
+    onInteraction: () -> Unit,
+    onFocus: (Boolean) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onOk: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val fraction = (position.toDouble() / duration).toFloat().coerceIn(0f, 1f)
+    val scrubFraction = scrub?.let { (it.toDouble() / duration).toFloat().coerceIn(0f, 1f) }
+    val shown = scrubFraction ?: fraction
     val seekCallback by rememberUpdatedState(onSeekTo)
     val interactionCallback by rememberUpdatedState(onInteraction)
-    Column {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TvLabel(timestamp(position), 13, color = if (focused) tvText else tvMuted, weight = FontWeight.Bold)
-            TvLabel("-" + timestamp((duration - position).coerceAtLeast(0)), 13, color = tvMuted)
-        }
-        BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .focusRequester(focusRequester)
-                .focusProperties { down = primary; up = quickAction ?: FocusRequester.Cancel }
-                .onFocusChanged {
-                    focused = it.isFocused
-                    if (focused) {
-                        onFocus()
-                        onInteraction()
-                    }
-                }
-                .onPreviewKeyEvent {
-                    if (it.type != KeyEventType.KeyDown) false
-                    else when (it.key) {
-                        Key.DirectionLeft -> { onSeek(-10_000L); onInteraction(); true }
-                        Key.DirectionRight -> { onSeek(30_000L); onInteraction(); true }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { primary.focusSafely(); true }
-                        else -> false
-                    }
-                }
-                .semantics {
-                    contentDescription = "Wiedergabeposition"
-                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                    setProgress {
-                        onSeekTo((it * duration).toLong())
-                        onInteraction()
-                        true
-                    }
-                }
-                .focusable()
-                .pointerInput(duration) {
-                    detectTapGestures { pointer ->
-                        if (size.width > 0) {
-                            seekCallback((pointer.x.div(size.width).coerceIn(0f, 1f) * duration).toLong())
-                            interactionCallback()
-                        }
-                    }
-                }
-        ) {
-            val diameter = if (focused) 17.dp else 11.dp
-            val track = if (focused) 6.dp else 4.dp
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth()
-                    .height(track)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (focused) 0.34f else 0.20f))
-            ) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tvProgressGradient))
+    val active = focused || scrub != null
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .focusRequester(focusRequester)
+            .focusProperties { this.down = down; this.up = up ?: FocusRequester.Cancel }
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocus(focused)
+                if (focused) onInteraction()
             }
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = (maxWidth - diameter) * fraction)
-                    .size(diameter)
-                    .shadow(if (focused) 12.dp else 0.dp, CircleShape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
-                    .clip(CircleShape)
-                    .background(if (focused) tvPlayFill else tvPrimaryLight)
-            )
+            .onPreviewKeyEvent {
+                if (it.type != KeyEventType.KeyDown) false
+                else when (it.key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { onOk(); onInteraction(); true }
+                    else -> false
+                }
+            }
+            .semantics {
+                contentDescription = "Wiedergabeposition"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress {
+                    onSeekTo((it * duration).toLong())
+                    onInteraction()
+                    true
+                }
+            }
+            .focusable()
+            .pointerInput(duration) {
+                detectTapGestures { pointer ->
+                    if (size.width > 0) {
+                        seekCallback((pointer.x.div(size.width).coerceIn(0f, 1f) * duration).toLong())
+                        interactionCallback()
+                    }
+                }
+            }
+    ) {
+        val trackCenter = 48.dp
+        // Zeit-Blase über dem Regler: Zielposition beim Spulen inkl. Sprungweite.
+        if (active) {
+            val bubbleWidth = 150.dp
+            val bubbleX = (maxWidth * shown - bubbleWidth / 2).coerceIn(0.dp, maxWidth - bubbleWidth)
+            Box(Modifier.width(bubbleWidth).offset(x = bubbleX), contentAlignment = Alignment.Center) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (scrub != null) tvPlayFill else tvSurfaceGlass)
+                        .border(1.dp, if (scrub != null) tvPrimaryLight else tvBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val fg = if (scrub != null) tvOnPlay else tvText
+                    TvLabel(timestamp(scrub ?: position), 14, color = fg, weight = FontWeight.Bold)
+                    if (scrub != null) {
+                        val delta = scrub - position
+                        val sign = if (delta >= 0) "+" else "−"
+                        TvLabel(sign + timestamp(kotlin.math.abs(delta)), 12, color = tvPrimaryDeep, weight = FontWeight.Bold)
+                    }
+                }
+            }
         }
+        val diameter = if (active) 18.dp else 12.dp
+        val track = if (active) 7.dp else 5.dp
+        val trackWidth = maxWidth
+        Box(
+            Modifier
+                .offset(y = trackCenter - track / 2)
+                .fillMaxWidth()
+                .height(track)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = if (active) 0.30f else 0.20f))
+        ) {
+            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tvProgressGradient))
+            if (scrubFraction != null) {
+                val start = minOf(fraction, scrubFraction)
+                val width = kotlin.math.abs(scrubFraction - fraction)
+                Box(
+                    Modifier
+                        .offset(x = trackWidth * start)
+                        .width(trackWidth * width)
+                        .fillMaxHeight()
+                        .background(Color.White.copy(alpha = 0.55f))
+                )
+            }
+        }
+        Box(
+            Modifier
+                .offset(x = (maxWidth - diameter) * shown, y = trackCenter - diameter / 2)
+                .size(diameter)
+                .shadow(if (active) 12.dp else 0.dp, CircleShape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
+                .clip(CircleShape)
+                .background(if (active) tvPlayFill else tvPrimaryLight)
+                .border(if (focused) 2.dp else 0.dp, tvPrimaryLight, CircleShape)
+        )
     }
 }
 
+/** Icon-Button, der bei Fokus zur Pille mit Beschriftung aufklappt – so ist jede Funktion lesbar. */
 @Composable
 private fun OsdButton(action: OsdAction, modifier: Modifier, primary: Boolean, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -398,30 +498,96 @@ private fun OsdButton(action: OsdAction, modifier: Modifier, primary: Boolean, o
     val fill = when {
         focused -> tvPlayFill
         action.active -> tvPrimary.copy(alpha = 0.28f)
-        primary -> tvPanel
-        else -> Color.White.copy(alpha = 0.08f)
+        primary -> Color.White.copy(alpha = 0.16f)
+        else -> Color.Transparent
     }
     val borderColor = when {
         focused -> tvPrimaryLight
         action.active -> tvPrimary.copy(alpha = 0.72f)
         else -> Color.Transparent
     }
-    Box(
+    val height = if (primary) 50.dp else 44.dp
+    val shape = RoundedCornerShape(999.dp)
+    Row(
         modifier
-            .size(if (primary) 50.dp else 42.dp)
-            .shadow(if (focused) 12.dp else 0.dp, CircleShape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
+            .height(height)
+            .widthIn(min = height)
+            .shadow(if (focused) 14.dp else 0.dp, shape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
             .onFocusChanged {
                 focused = it.isFocused
                 if (focused) onFocus()
             }
-            .clip(CircleShape)
+            .clip(shape)
             .background(fill)
-            .border(if (focused || action.active) 1.5.dp else 0.dp, borderColor, CircleShape)
+            .border(if (focused || action.active) 1.5.dp else 0.dp, borderColor, shape)
             .semantics { contentDescription = action.label }
-            .clickable(role = Role.Button, onClick = action.run),
+            .clickable(role = Role.Button, onClick = action.run)
+            .animateContentSize(tween(160))
+            .padding(horizontal = if (focused) 16.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Box(Modifier.size(if (focused) 22.dp else height), contentAlignment = Alignment.Center) {
+            ArcticIcon(action.symbol, iconColor, size = if (primary) 20 else 17)
+        }
+        if (focused) {
+            TvLabel(
+                action.label, 15,
+                Modifier.padding(start = 8.dp),
+                color = tvOnPlay,
+                weight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun CenterPlayBadge() {
+    Box(
+        Modifier
+            .size(104.dp)
+            .shadow(36.dp, CircleShape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.16f))
+            .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        ArcticIcon(action.symbol, iconColor, size = if (primary) 19 else 15)
+        // Play-Glyphe optisch zentrieren (Dreieck wirkt sonst nach links versetzt).
+        ArcticIcon(TvSymbol.PLAY, Color.White, Modifier.offset(x = 4.dp), size = 38)
+    }
+}
+
+@Composable
+private fun LoadingRing(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "loading")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1_000, easing = LinearEasing)),
+        label = "angle"
+    )
+    Canvas(modifier.size(72.dp).semantics { contentDescription = "Stream wird geladen" }) {
+        val stroke = 5.dp.toPx()
+        drawArc(Color.White.copy(alpha = 0.14f), 0f, 360f, false, style = Stroke(stroke))
+        drawArc(
+            brush = Brush.sweepGradient(listOf(tvPrimary, tvPrimaryLight)),
+            startAngle = angle,
+            sweepAngle = 110f,
+            useCenter = false,
+            style = Stroke(stroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+private fun KeyHint(text: String) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(tvPlayFill)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    ) {
+        TvLabel(text, 12, color = tvOnPlay, weight = FontWeight.Bold)
     }
 }
 
@@ -470,7 +636,7 @@ internal fun PlayerPicker(title: String, options: List<PlayerOption>, close: () 
                                 selected = option.selected,
                             ) {
                                 option.apply()
-                                close()
+                                if (option.dismiss) close()
                             }
                         }
                     }

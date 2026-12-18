@@ -41,7 +41,9 @@ Für lokale Entwicklungs-Builds kann optional `KAIROS_TMDB_TOKEN=<token>` in `lo
 ## Android TV – Fernbedienung & Updates
 
 - In einer Posterreihe öffnet Links am Reihenanfang die Navigation. Rechts führt von der Navigation zur zuletzt fokussierten Karte der Seite. OK öffnet die Details. Zurück stellt den Fokus auf der letzten Karte wieder her.
-- Im TV-Player blenden Hoch oder OK die Steuerung ein. **Quellen**, **Episoden**, **Tonspur** und **Untertitel** öffnen ein Auswahlfenster mit Fokus auf der aktiven Option.
+- **TV-Player bei ausgeblendeter Steuerung:** OK pausiert/setzt fort (bzw. überspringt ein eingeblendetes Intro), Hoch/Runter blendet die Steuerung ein, Links/Rechts spult. Medientasten Play/Pause, Vor-/Rücklauf und „Weiter“ (nächste Folge) werden unterstützt.
+- **Spulen:** Links/Rechts auf der Zeitleiste verschiebt eine Vorschau (Zeit-Blase mit Sprungweite); gedrückt halten beschleunigt von 10 s über 30 s und 1 min auf 2 min. Gesprungen wird nach kurzer Pause oder sofort mit OK, Zurück bricht ab.
+- **Steuerleiste:** links Wiedergabe, −10 s, +30 s und nächste Folge samt Zeit, rechts **Episoden**, **Quellen**, **Tonspur**, **Untertitel** und **Einstellungen** (Wiedergabetempo, Nachtmodus). Der fokussierte Button zeigt seine Beschriftung. Auswahlfenster öffnen mit Fokus auf der aktiven Option; Zurück schließt erst die Steuerung, dann den Player.
 - Private TV-Entwicklungsupdates nutzen weiterhin ein Fine-grained Personal Access Token (Contents → Read-only) für `Maximilianus1110/Kairos` sowie Tags `vX.Y.Z` mit signierter `Kairos.apk`.
 
 ## Katalog, Player und Trakt
