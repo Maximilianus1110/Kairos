@@ -230,7 +230,7 @@ internal fun TvBrowse(
     onEntry: (TvCardItem) -> Unit,
     onQuickPlay: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit = {},
-    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
+    settings: @Composable (Modifier, FocusRequester, FocusRequester, Boolean) -> Unit
 ) {
     when (uiStyle) {
         TvUiStyle.CLASSIC -> TvClassicBrowse(
@@ -309,7 +309,7 @@ private fun TvClassicBrowse(
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
+    settings: @Composable (Modifier, FocusRequester, FocusRequester, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val rail = remember { FocusRequester() }
@@ -319,7 +319,6 @@ private fun TvClassicBrowse(
     var activeKey by remember { mutableStateOf<String?>(null) }
     var navHasFocus by remember { mutableStateOf(false) }
     var initialFocused by remember { mutableStateOf(false) }
-    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val hero = spotlight ?: displayShelves.firstOrNull()?.entries?.firstOrNull()
@@ -367,13 +366,6 @@ private fun TvClassicBrowse(
             if (content.tryFocus()) initialFocused = true
         }
     }
-    LaunchedEffect(focusContentTick) {
-        if (focusContentTick > 0 && visible) {
-            delay(40)
-            withFrameNanos { }
-            content.tryFocus()
-        }
-    }
 
     BoxWithConstraints(Modifier.fillMaxSize().focusProperties { canFocus = visible }) {
         val heroHeight = (maxHeight * 0.43f).coerceIn(160.dp, 256.dp)
@@ -382,7 +374,7 @@ private fun TvClassicBrowse(
         Row(Modifier.fillMaxSize().padding(start = 76.dp)) {
             val body = Modifier.fillMaxHeight().weight(1f)
             if (section == TvSection.SETTINGS) {
-                settings(body.padding(start = 26.dp, end = 34.dp, top = 28.dp).focusRequester(content), rail, false)
+                settings(body.padding(start = 26.dp, end = 34.dp, top = 28.dp), content, rail, false)
             } else {
                 Column(body.padding(top = 22.dp, start = 24.dp)) {
                     if (section == TvSection.SEARCH) {
@@ -488,10 +480,7 @@ private fun TvClassicBrowse(
             modifier = Modifier.align(Alignment.CenterStart),
             onFocusStateChanged = { navHasFocus = it },
             focusContent = { activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() },
-            onSection = { destination ->
-                onSection(destination)
-                focusContentTick++
-            }
+            onSection = onSection
         )
     }
 }
@@ -728,10 +717,20 @@ private fun ArcticRail(
                         if (idx == 0) up = FocusRequester.Cancel
                         if (idx == TvSection.entries.lastIndex) down = FocusRequester.Cancel
                     }
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused && section != destination) {
+                            onSection(destination)
+                        }
+                    }
                     .onPreviewKeyEvent {
-                        if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) focusContent()
-                        else false
+                        if (it.key == Key.DirectionRight && it.type == KeyEventType.KeyDown) {
+                            if (section != destination) onSection(destination)
+                            focusContent()
+                            true
+                        } else {
+                            false
+                        }
                     }
                     .clip(shape)
                     .background(
@@ -751,7 +750,10 @@ private fun ArcticRail(
                         shape = shape
                     )
                     .semantics { contentDescription = destination.label }
-                    .clickable(role = Role.Button) { onSection(destination) },
+                    .clickable(role = Role.Button) {
+                        if (section != destination) onSection(destination)
+                        focusContent()
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {

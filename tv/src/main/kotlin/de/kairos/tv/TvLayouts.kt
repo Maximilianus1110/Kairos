@@ -144,10 +144,20 @@ internal fun TvTopNavigationBar(
                             if (idx == 0) left = FocusRequester.Cancel
                             if (idx == order.lastIndex) right = FocusRequester.Cancel
                         }
-                        .onFocusChanged { focused = it.isFocused }
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (it.isFocused && section != destination) {
+                                onSection(destination)
+                            }
+                        }
                         .onPreviewKeyEvent {
-                            if (it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown) focusContent()
-                            else false
+                            if (it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown) {
+                                if (section != destination) onSection(destination)
+                                focusContent()
+                                true
+                            } else {
+                                false
+                            }
                         }
                         .clip(shape)
                         .background(bg)
@@ -157,7 +167,10 @@ internal fun TvTopNavigationBar(
                             shape = shape
                         )
                         .semantics { contentDescription = destination.label }
-                        .clickable(role = Role.Button) { onSection(destination) }
+                        .clickable(role = Role.Button) {
+                            if (section != destination) onSection(destination)
+                            focusContent()
+                        }
                         .padding(
                             horizontal = if (iconOnly) 13.dp else 16.dp,
                             vertical = 8.dp
@@ -214,7 +227,7 @@ internal fun TvSpotlightExpandBrowse(
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
+    settings: @Composable (Modifier, FocusRequester, FocusRequester, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val topNav = remember { FocusRequester() }
@@ -225,7 +238,6 @@ internal fun TvSpotlightExpandBrowse(
     var activeKey by remember { mutableStateOf<String?>(null) }
     var navHasFocus by remember { mutableStateOf(false) }
     var initialFocused by remember { mutableStateOf(false) }
-    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val shelvesState = rememberLazyListState()
@@ -269,13 +281,6 @@ internal fun TvSpotlightExpandBrowse(
             if (content.tryFocus()) initialFocused = true
         }
     }
-    LaunchedEffect(focusContentTick) {
-        if (focusContentTick > 0 && visible) {
-            delay(40)
-            withFrameNanos { }
-            content.tryFocus()
-        }
-    }
 
     Box(
         Modifier
@@ -294,10 +299,7 @@ internal fun TvSpotlightExpandBrowse(
                 topNavFocus = topNav,
                 onFocusStateChanged = { navHasFocus = it },
                 focusContent = { activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() },
-                onSection = { destination ->
-                    onSection(destination)
-                    focusContentTick++
-                }
+                onSection = onSection
             )
 
             if (section == TvSection.SETTINGS) {
@@ -305,8 +307,8 @@ internal fun TvSpotlightExpandBrowse(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 42.dp, vertical = 6.dp)
-                        .focusRequester(content),
+                        .padding(horizontal = 42.dp, vertical = 6.dp),
+                    content,
                     topNav,
                     true
                 )
@@ -565,7 +567,7 @@ internal fun TvCinemaCardBrowse(
     onEntry: (TvCardItem) -> Unit,
     onQuickPlay: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
+    settings: @Composable (Modifier, FocusRequester, FocusRequester, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val topNav = remember { FocusRequester() }
@@ -576,7 +578,6 @@ internal fun TvCinemaCardBrowse(
     var activeKey by remember { mutableStateOf<String?>(null) }
     var navHasFocus by remember { mutableStateOf(false) }
     var initialFocused by remember { mutableStateOf(false) }
-    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val hero = spotlight ?: displayShelves.firstOrNull()?.entries?.firstOrNull()
@@ -625,13 +626,6 @@ internal fun TvCinemaCardBrowse(
             if (firstShelfItem.tryFocus() || heroPlay.tryFocus()) initialFocused = true
         }
     }
-    LaunchedEffect(focusContentTick) {
-        if (focusContentTick > 0 && visible) {
-            delay(40)
-            withFrameNanos { }
-            if (!firstShelfItem.tryFocus()) heroPlay.tryFocus()
-        }
-    }
 
     Box(
         Modifier
@@ -650,10 +644,7 @@ internal fun TvCinemaCardBrowse(
                         (if (hasHeroBanner) heroPlay.tryFocus() else false) ||
                         firstShelfItem.tryFocus()
                 },
-                onSection = { destination ->
-                    onSection(destination)
-                    focusContentTick++
-                }
+                onSection = onSection
             )
 
             if (section == TvSection.SETTINGS) {
@@ -661,8 +652,8 @@ internal fun TvCinemaCardBrowse(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 42.dp, vertical = 6.dp)
-                        .focusRequester(firstShelfItem),
+                        .padding(horizontal = 42.dp, vertical = 6.dp),
+                    firstShelfItem,
                     topNav,
                     true
                 )
@@ -865,7 +856,7 @@ internal fun TvHorizonBrowse(
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
     onLoadMoreShelf: (String) -> Unit,
-    settings: @Composable (Modifier, FocusRequester, Boolean) -> Unit
+    settings: @Composable (Modifier, FocusRequester, FocusRequester, Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val topNav = remember { FocusRequester() }
@@ -875,7 +866,6 @@ internal fun TvHorizonBrowse(
     var activeKey by remember { mutableStateOf<String?>(null) }
     var navHasFocus by remember { mutableStateOf(false) }
     var initialFocused by remember { mutableStateOf(false) }
-    var focusContentTick by remember { mutableIntStateOf(0) }
     val activeRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val displayShelves = shelves.filter { it.entries.isNotEmpty() }
     val hero = spotlight ?: displayShelves.firstOrNull()?.entries?.firstOrNull()
@@ -921,13 +911,6 @@ internal fun TvHorizonBrowse(
             if (content.tryFocus()) initialFocused = true
         }
     }
-    LaunchedEffect(focusContentTick) {
-        if (focusContentTick > 0 && visible) {
-            delay(40)
-            withFrameNanos { }
-            content.tryFocus()
-        }
-    }
 
     BoxWithConstraints(Modifier.fillMaxSize().focusProperties { canFocus = visible }) {
         val heroHeight = (maxHeight * 0.42f).coerceIn(170.dp, 248.dp)
@@ -940,10 +923,7 @@ internal fun TvHorizonBrowse(
                 topNavFocus = topNav,
                 onFocusStateChanged = { navHasFocus = it },
                 focusContent = { activeRequesters[activeKey]?.tryFocus() == true || content.tryFocus() },
-                onSection = { destination ->
-                    onSection(destination)
-                    focusContentTick++
-                }
+                onSection = onSection
             )
 
             if (section == TvSection.SETTINGS) {
@@ -951,8 +931,8 @@ internal fun TvHorizonBrowse(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 42.dp, vertical = 6.dp)
-                        .focusRequester(content),
+                        .padding(horizontal = 42.dp, vertical = 6.dp),
+                    content,
                     topNav,
                     true
                 )

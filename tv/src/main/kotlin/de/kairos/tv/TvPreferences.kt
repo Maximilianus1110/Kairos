@@ -8,13 +8,14 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -53,6 +55,7 @@ private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
 @Composable
 internal fun MainActivity.TvPreferences(
     modifier: Modifier,
+    entryFocus: FocusRequester,
     navBackFocus: FocusRequester,
     isTopNav: Boolean,
     sync: AndroidSyncRepository,
@@ -71,10 +74,32 @@ internal fun MainActivity.TvPreferences(
     var connecting by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var hasGhToken by remember { mutableStateOf(hasUpdateToken()) }
+    var rightPaneHasFocus by remember { mutableStateOf(false) }
+
+    val tabFocusRequesters = remember { SettingsTab.entries.associateWith { FocusRequester() } }
+    val rightPaneFocus = remember { FocusRequester() }
+    val detailListState = rememberLazyListState()
+    val activeTabFocus = tabFocusRequesters.getValue(activeTab)
+
+    LaunchedEffect(activeTab) {
+        detailListState.scrollToItem(0)
+    }
 
     LaunchedEffect(tokenRefreshKey) {
         hasGhToken = hasUpdateToken()
     }
+
+    // Zurück in den Untereinstellungen springt nahtlos zurück auf die aktive Kategorie links
+    BackHandler(enabled = rightPaneHasFocus) {
+        activeTabFocus.tryFocus()
+    }
+
+    fun Modifier.detailEntry(isFirst: Boolean = false, isLeftEdge: Boolean = true): Modifier = this
+        .then(if (isFirst) Modifier.focusRequester(rightPaneFocus) else Modifier)
+        .focusProperties {
+            if (isLeftEdge) left = activeTabFocus
+            if (isFirst) up = if (isTopNav) navBackFocus else FocusRequester.Cancel
+        }
 
     val enabledProvidersCount = providers.count { it.id !in settings.disabledProviderIds }
     val visibleCategoriesCount = settings.homeSectionOrder.count { it !in settings.hiddenHomeSections }
@@ -112,12 +137,11 @@ internal fun MainActivity.TvPreferences(
             Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Linke Kategorie-Spalte
+            // Linke Kategorie-Spalte: Klick rechts springt nahtlos in die Untereinstellungen
             Column(
                 Modifier
                     .width(260.dp)
-                    .fillMaxHeight()
-                    .focusGroup(),
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 val tabs = SettingsTab.entries
@@ -131,30 +155,40 @@ internal fun MainActivity.TvPreferences(
                         SettingsTab.PROVIDERS -> "$enabledProvidersCount / ${providers.size} aktiv"
                         SettingsTab.UPDATES -> "v${BuildConfig.VERSION_NAME}"
                     }
+                    val tabRequester = tabFocusRequesters.getValue(tab)
                     SettingsCategoryTile(
                         tab = tab,
                         subtitle = subtitle,
                         selected = activeTab == tab,
-                        modifier = Modifier.focusProperties {
-                            left = if (!isTopNav) navBackFocus else FocusRequester.Cancel
-                            if (idx == 0) {
-                                up = if (isTopNav) navBackFocus else FocusRequester.Cancel
-                            }
-                            if (idx == tabs.lastIndex) {
-                                down = FocusRequester.Cancel
-                            }
-                        },
-                        onSelect = { activeTab = tab }
+                        modifier = Modifier
+                            .then(if (activeTab == tab) Modifier.focusRequester(entryFocus) else Modifier)
+                            .focusRequester(tabRequester)
+                            .focusProperties {
+                                left = if (!isTopNav) navBackFocus else FocusRequester.Cancel
+                                right = rightPaneFocus
+                                if (idx == 0) {
+                                    up = if (isTopNav) navBackFocus else FocusRequester.Cancel
+                                }
+                                if (idx == tabs.lastIndex) {
+                                    down = FocusRequester.Cancel
+                                }
+                            },
+                        onSelect = { activeTab = tab },
+                        onEnterDetail = {
+                            activeTab = tab
+                            rightPaneFocus.tryFocus()
+                        }
                     )
                 }
             }
 
             // Rechte Detail-Spalte
             LazyColumn(
+                state = detailListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .focusGroup(),
+                    .onFocusChanged { rightPaneHasFocus = it.hasFocus },
                 contentPadding = PaddingValues(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -166,16 +200,21 @@ internal fun MainActivity.TvPreferences(
                                 "Wechsle jederzeit live zwischen 4 kompletten TV-Layouts – alle nutzen die neuen TMDB-ClearLogo-Titelbanner."
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    TvUiStyle.entries.chunked(2).forEach { pair ->
+                                    TvUiStyle.entries.chunked(2).forEachIndexed { rowIdx, pair ->
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            pair.forEach { style ->
+                                            pair.forEachIndexed { colIdx, style ->
                                                 ThemeStylePreviewCard(
                                                     style = style,
                                                     selected = settings.tvUiStyle == style,
-                                                    modifier = Modifier.weight(1f),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .detailEntry(
+                                                            isFirst = rowIdx == 0 && colIdx == 0,
+                                                            isLeftEdge = colIdx == 0
+                                                        ),
                                                     onClick = {
                                                         prefs.setTvUiStyle(style)
                                                         notice = "TV-Design auf „${style.displayTitle()}“ umgestellt."
@@ -198,6 +237,7 @@ internal fun MainActivity.TvPreferences(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     TvButton(
                                         text = if (settings.autoPlayNext) "Autoplay nächste Folge · Ein" else "Autoplay nächste Folge · Aus",
+                                        modifier = Modifier.detailEntry(isFirst = true, isLeftEdge = true),
                                         selected = settings.autoPlayNext,
                                         symbol = TvSymbol.NEXT
                                     ) {
@@ -214,6 +254,7 @@ internal fun MainActivity.TvPreferences(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     TvButton(
                                         text = "Direkt starten (empfohlen)",
+                                        modifier = Modifier.detailEntry(isLeftEdge = true),
                                         selected = settings.sourceSelectionMode == SourceSelectionMode.AUTO_PLAY,
                                         symbol = TvSymbol.PLAY
                                     ) {
@@ -235,10 +276,11 @@ internal fun MainActivity.TvPreferences(
                                 "Legt das Standard-Wiedergabetempo fest (jederzeit auch live im Player-OSD über das Tempo-Symbol änderbar)."
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DEFAULT_TV_SPEEDS.forEach { speed ->
+                                    DEFAULT_TV_SPEEDS.forEachIndexed { idx, speed ->
                                         val active = kotlin.math.abs(settings.playbackSpeed - speed) < 0.01f
                                         TvButton(
                                             text = formatSpeedLabel(speed),
+                                            modifier = if (idx == 0) Modifier.detailEntry(isLeftEdge = true) else Modifier,
                                             selected = active,
                                             onClick = { prefs.setPlaybackSpeed(speed) }
                                         )
@@ -256,6 +298,7 @@ internal fun MainActivity.TvPreferences(
                             ) {
                                 TvButton(
                                     text = "Standard-Reihenfolge wiederherstellen",
+                                    modifier = Modifier.detailEntry(isFirst = true, isLeftEdge = true),
                                     symbol = TvSymbol.REPLAY
                                 ) {
                                     prefs.resetHomeSections()
@@ -284,6 +327,7 @@ internal fun MainActivity.TvPreferences(
                                 )
                                 TvButton(
                                     text = if (isVisible) "Sichtbar" else "Aus",
+                                    modifier = Modifier.detailEntry(isLeftEdge = true),
                                     selected = isVisible,
                                     symbol = if (isVisible) TvSymbol.EYE else TvSymbol.EYE_SLASH
                                 ) {
@@ -314,11 +358,13 @@ internal fun MainActivity.TvPreferences(
                                 "Löst xStream-Anbieter und Video-CDNs über verschlüsseltes DoH direkt in der App auf – umgeht typische Provider-DNS-Sperren ohne Router-Eingriff."
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    KairosDnsMode.entries.forEach { mode ->
+                                    KairosDnsMode.entries.forEachIndexed { idx, mode ->
                                         val active = settings.dnsMode == mode
                                         TvButton(
                                             text = if (active) "${mode.label} · Aktiv" else mode.label,
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .detailEntry(isFirst = idx == 0, isLeftEdge = true),
                                             selected = active,
                                             symbol = if (active) TvSymbol.SHIELD else TvSymbol.SLIDERS
                                         ) {
@@ -339,6 +385,7 @@ internal fun MainActivity.TvPreferences(
                             ) {
                                 TvButton(
                                     text = "QR-Code öffnen",
+                                    modifier = Modifier.detailEntry(isFirst = true, isLeftEdge = true),
                                     primary = true,
                                     symbol = TvSymbol.SLIDERS,
                                     onClick = onOpenQrSetup
@@ -354,6 +401,7 @@ internal fun MainActivity.TvPreferences(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     TvButton(
                                         text = if (connected) "Jetzt synchronisieren" else "Trakt verbinden",
+                                        modifier = Modifier.detailEntry(isLeftEdge = true),
                                         primary = !connected,
                                         selected = connected,
                                         symbol = TvSymbol.REFRESH
@@ -433,6 +481,7 @@ internal fun MainActivity.TvPreferences(
                             ) {
                                 TvButton(
                                     text = if (settings.hasCustomTmdbToken) "TMDB-Token ändern" else "TMDB-Token eintragen",
+                                    modifier = Modifier.detailEntry(isLeftEdge = true),
                                     selected = settings.hasEffectiveTmdbToken,
                                     symbol = TvSymbol.CHECK
                                 ) {
@@ -473,7 +522,7 @@ internal fun MainActivity.TvPreferences(
                                 "$enabledProvidersCount von ${providers.size} Anbietern aktiv. Deaktiviere langsame oder unerwünschte Quellen."
                             ) {}
                         }
-                        itemsIndexed(providers, key = { _, p -> "prov:${p.id}" }) { _, provider ->
+                        itemsIndexed(providers, key = { _, p -> "prov:${p.id}" }) { index, provider ->
                             val enabled = provider.id !in settings.disabledProviderIds
                             Row(
                                 Modifier
@@ -500,6 +549,7 @@ internal fun MainActivity.TvPreferences(
                                 }
                                 TvButton(
                                     text = if (enabled) "Aktiv" else "Deaktiviert",
+                                    modifier = Modifier.detailEntry(isFirst = index == 0, isLeftEdge = true),
                                     selected = enabled,
                                     symbol = if (enabled) TvSymbol.CHECK else TvSymbol.CLOSE
                                 ) {
@@ -526,7 +576,7 @@ internal fun MainActivity.TvPreferences(
                                     "Wähle, von welchem GitHub-Branch Kairos TV automatische Builds aus GitHub Actions bezieht (main = Stabil, dev = Vorschau)."
                                 ) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        availableBranches.forEach { branch ->
+                                        availableBranches.forEachIndexed { idx, branch ->
                                             val label = when (branch) {
                                                 "main" -> "main · Stabil"
                                                 "dev" -> "dev · Vorschau"
@@ -535,6 +585,7 @@ internal fun MainActivity.TvPreferences(
                                             val active = settings.updateBranch.equals(branch, ignoreCase = true)
                                             TvButton(
                                                 text = label,
+                                                modifier = if (idx == 0) Modifier.detailEntry(isFirst = true, isLeftEdge = true) else Modifier,
                                                 selected = active,
                                                 symbol = if (active) TvSymbol.CHECK else TvSymbol.SLIDERS
                                             ) {
@@ -585,6 +636,7 @@ internal fun MainActivity.TvPreferences(
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         TvButton(
                                             text = if (updateInProgress) "Prüfe ${settings.updateBranch} …" else "Update suchen (${settings.updateBranch})",
+                                            modifier = Modifier.detailEntry(isLeftEdge = true),
                                             primary = true,
                                             symbol = TvSymbol.DOWNLOAD,
                                             enabled = !updateInProgress
@@ -808,7 +860,8 @@ private fun SettingsCategoryTile(
     subtitle: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
-    onSelect: () -> Unit
+    onSelect: () -> Unit,
+    onEnterDetail: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
@@ -844,7 +897,7 @@ private fun SettingsCategoryTile(
                 },
                 shape = shape
             )
-            .clickable(role = Role.Button, onClick = onSelect)
+            .clickable(role = Role.Button, onClick = onEnterDetail)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

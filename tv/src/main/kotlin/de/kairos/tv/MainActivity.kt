@@ -833,9 +833,10 @@ private fun MainActivity.TvExperience(
                 }
             },
             onLoadMoreShelf = ::loadMoreForShelf,
-            settings = { modifier, navBackFocus, isTopNav ->
+            settings = { modifier, entryFocus, navBackFocus, isTopNav ->
                 TvPreferences(
                     modifier = modifier,
+                    entryFocus = entryFocus,
                     navBackFocus = navBackFocus,
                     isTopNav = isTopNav,
                     sync = sync,

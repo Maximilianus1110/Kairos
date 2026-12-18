@@ -328,10 +328,6 @@ internal fun KairosPlayer(
         when {
             menu != null -> menu = null
             scrubMs != null -> scrubMs = null
-            controlsVisible && error == null && !ended -> {
-                controlsVisible = false
-                openOnTimeline = false
-            }
             else -> onClose()
         }
     }
@@ -405,6 +401,12 @@ internal fun KairosPlayer(
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { key ->
             if (key.type != KeyEventType.KeyDown || menu != null) return@onPreviewKeyEvent false
+            // Zurück-, Escape- und Lautstärketasten dürfen niemals die Zeitleiste aufblenden
+            if (key.key == Key.Back || key.key == Key.Escape ||
+                key.key == Key.VolumeUp || key.key == Key.VolumeDown || key.key == Key.VolumeMute
+            ) {
+                return@onPreviewKeyEvent false
+            }
             val wasHidden = !controlsVisible
             val okKey = key.key == Key.DirectionCenter || key.key == Key.Enter || key.key == Key.NumPadEnter
             // Wie bei Netflix: Ist „Intro überspringen“ eingeblendet, löst OK es direkt aus.
