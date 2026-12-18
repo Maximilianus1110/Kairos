@@ -58,7 +58,8 @@ enum class StreamGateReason {
 data class StreamResolutionResult(
     val streams: List<ResolvedStream>,
     val blockedBy: StreamGateReason? = null,
-    val blockedHosters: List<String> = emptyList()
+    val blockedHosters: List<String> = emptyList(),
+    val blockedUrl: String? = null
 )
 
 interface StreamProvider {

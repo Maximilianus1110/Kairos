@@ -242,6 +242,10 @@ class DetailsViewModel(
         }
     }
 
+    fun retrySourcePicker() {
+        openSourcePicker(episode = _uiState.value.sourceSheetEpisode)
+    }
+
     fun dismissSourcePicker() {
         resolveJob?.cancel()
         _uiState.update {

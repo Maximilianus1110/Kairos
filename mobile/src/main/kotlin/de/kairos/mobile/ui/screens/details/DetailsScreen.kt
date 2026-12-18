@@ -339,6 +339,7 @@ fun DetailsScreen(
                 posterUrl = state.details?.posterUrl,
                 update = sheetUpdate,
                 onSelectSource = { source -> viewModel.playSelectedSource(source, onOpenPlayer) },
+                onRetry = viewModel::retrySourcePicker,
                 onDismiss = viewModel::dismissSourcePicker
             )
         }

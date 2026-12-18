@@ -70,12 +70,19 @@ internal class HtmlStreamProvider(
             val url = site.base + site.searchPath(encode(term))
             val doc = currentFetch(url, site.base).document()
             val htmlItems = doc.select(site.cards).mapNotNull { anchor -> parseCard(anchor) }
-            val extraItems = if (site.id == "serienstream") {
-                serienstreamExtraSearch(term, htmlItems, currentFetch)
-            } else {
-                emptyList()
+            val extraItems = when (site.id) {
+                "serienstream" -> serienstreamExtraSearch(term, htmlItems, currentFetch)
+                "filmpalast" -> filmpalastDirectSeriesSearch(term, htmlItems, currentFetch)
+                else -> emptyList()
             }
-            (htmlItems + extraItems).distinctBy { it.path }
+            (htmlItems + extraItems)
+                .distinctBy { item ->
+                    if (site.id == "filmpalast" && item.kind == "series") {
+                        item.path.removeSuffix("/").replace(filmpalastEpisodeSuffix, "")
+                    } else {
+                        item.path
+                    }
+                }
                 .also { lastSearch = key to (now to it) }
         }
         items.filter { titleContains(it.title, term) }.take(30)
@@ -102,7 +109,7 @@ internal class HtmlStreamProvider(
         }
         // 2. Direkter Slug-Fallback für kurze/exakte Titel (z. B. "Dark" -> /serie/dark), die auf Seite 1 von /suche fehlen
         val allSoFar = existing + extras
-        val slug = serienstreamSlug(term)
+        val slug = slugify(term)
         val directPath = "/serie/$slug"
         if (slug.length >= 2 && allSoFar.none { it.path.equals(directPath, ignoreCase = true) }) {
             runCatching {
@@ -123,7 +130,33 @@ internal class HtmlStreamProvider(
         return extras
     }
 
-    private fun serienstreamSlug(raw: String): String = raw.lowercase()
+    private suspend fun filmpalastDirectSeriesSearch(
+        term: String,
+        existing: List<SiteItem>,
+        currentFetch: SiteFetch
+    ): List<SiteItem> {
+        val slug = slugify(term)
+        if (slug.length < 2) return emptyList()
+        val expectedPrefix = "/stream/$slug"
+        if (existing.any { it.kind == "series" && it.path.removeSuffix("/").replace(filmpalastEpisodeSuffix, "").equals(expectedPrefix, ignoreCase = true) }) {
+            return emptyList()
+        }
+        val directPath = "$expectedPrefix-s01e01"
+        return runCatching {
+            val res = currentFetch(site.base + directPath, site.base)
+            val doc = res.document()
+            val resolvedPath = sitePath(doc.location(), doc.location()) ?: directPath
+            if (!filmpalastEpisodeSuffix.containsMatchIn(resolvedPath)) return@runCatching emptyList()
+            val heading = doc.selectFirst("h2.rb, h1")?.text()?.trim()
+                ?.replace(filmpalastTitleEpisodeSuffix, "")
+                ?.replace(Regex("""\s+stream$""", RegexOption.IGNORE_CASE), "")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() } ?: term
+            listOf(SiteItem(resolvedPath, heading, "", "series", null))
+        }.getOrDefault(emptyList())
+    }
+
+    private fun slugify(raw: String): String = raw.lowercase()
         .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
         .replace(Regex("""[^a-z0-9]+"""), "-")
         .trim('-')
@@ -133,20 +166,23 @@ internal class HtmlStreamProvider(
         val kind = site.kind(path, anchor) ?: return null
         val card = anchor.closest("article, .card, .movie-card, .movie-short-card, .popular-spotlight-card, .entry")
             ?: anchor
-        val title = listOf(
+        val rawTitle = listOf(
             anchor.attr("title"),
             anchor.selectFirst("h2, h3, .title, .show-title, [class*='card__title']")?.text(),
             card.selectFirst("h2, h3, .title, .show-title, h6")?.text(),
             anchor.selectFirst("img[alt]")?.attr("alt"),
             card.selectFirst("img[alt]")?.attr("alt"),
             anchor.text()
-        ).firstOrNull { !it.isNullOrBlank() }?.replace(Regex("""\s+stream$""", RegexOption.IGNORE_CASE), "")
+        ).firstOrNull { !it.isNullOrBlank() }
+            ?.replace(zeroWidthChars, "")
+            ?.replace(Regex("""\s+stream$""", RegexOption.IGNORE_CASE), "")
+            ?.let { if (site.id == "filmpalast" && kind == "series") it.replace(filmpalastTitleEpisodeSuffix, "") else it }
             ?.trim()?.takeIf { it.isNotBlank() } ?: return null
         val artwork = card.selectFirst("img")?.let { image ->
             webAddress(image.baseUri(), image.attr("data-src").ifBlank { image.attr("src") })
         }
         val year = yearPattern.find(card.text())?.value.orEmpty()
-        return SiteItem(path, title, year, kind, artwork)
+        return SiteItem(path, rawTitle, year, kind, artwork)
     }
 
     override suspend fun episodes(id: MediaId): List<Episode> = loadEpisodes(id, targetSeason = null)
@@ -265,7 +301,7 @@ internal class HtmlStreamProvider(
         } catch (e: SiteHttpException) {
             val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
             return if (gate != null) {
-                StreamResolutionResult(emptyList(), blockedBy = gate, blockedHosters = listOf(site.name))
+                StreamResolutionResult(emptyList(), blockedBy = gate, blockedHosters = listOf(site.name), blockedUrl = e.url)
             } else {
                 throw e
             }
@@ -276,7 +312,7 @@ internal class HtmlStreamProvider(
         if (embeds.isEmpty()) {
             val gate = detectStreamGate(response.url, 200, response.body, supportsAccountLogin)
             if (gate != null) {
-                return StreamResolutionResult(emptyList(), blockedBy = gate, blockedHosters = listOf(site.name))
+                return StreamResolutionResult(emptyList(), blockedBy = gate, blockedHosters = listOf(site.name), blockedUrl = response.url)
             }
             return StreamResolutionResult(emptyList())
         }
@@ -302,6 +338,9 @@ internal class HtmlStreamProvider(
         val yearPattern = Regex("""(?<!\d)(?:19[0-9]{2}|20[0-9]{2})(?!\d)""")
         val seasonPath = Regex("""/(?:staffel-|season-)?(\d+)/?""")
         val episodePath = Regex("""/(?:staffel-|season-)?(\d+)/(?:episode-|folge-)?(\d+)/?""")
+        val filmpalastEpisodeSuffix = Regex("""-?s\d+e\d+$""", RegexOption.IGNORE_CASE)
+        val filmpalastTitleEpisodeSuffix = Regex("""\s+s\d+e\d+$""", RegexOption.IGNORE_CASE)
+        val zeroWidthChars = Regex("""[\u200B-\u200D\uFEFF]""")
     }
 }
 
@@ -331,13 +370,19 @@ private fun Document.embedAttributes(selector: String, vararg attrs: String): Li
         val url = attrs.firstNotNullOfOrNull { attr -> webAddress(location(), element.attr(attr)) } ?: return@mapNotNull null
         if (isTrailer(url)) return@mapNotNull null
         val group = element.closest(".currentStreamLinks")
-        val label = listOf(
+        val baseLabel = listOf(
             element.attr("data-provider-name"),
             element.selectFirst("h4")?.text(),
             group?.selectFirst(".hostName")?.text(),
             element.attr("title"),
             URI(url).host
         ).firstNotNullOf { it?.takeIf(String::isNotBlank) }
+        val langLabel = element.attr("data-language-label").trim()
+        val label = if (langLabel.isNotBlank() && langLabel.lowercase() !in baseLabel.lowercase()) {
+            "$baseLabel $langLabel"
+        } else {
+            baseLabel
+        }
         Embed(url, label, location())
     }
 

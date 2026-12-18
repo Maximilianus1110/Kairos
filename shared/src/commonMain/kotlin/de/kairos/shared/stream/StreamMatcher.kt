@@ -184,13 +184,14 @@ object StreamMatcher {
     }
 
     /**
-     * Sortiert aufgelöste Quellen nach Sprachpriorität (Deutsch > OmU > Englisch > Sonstige)
-     * und markiert die beste verfügbare Quelle als empfohlen.
+     * Sortiert aufgelöste Quellen nach Sprachpriorität (Deutsch > OmU > Englisch > Sonstige),
+     * Hoster-Priorität (VOE bevorzugt) sowie Format (HLS > MP4/DASH) und markiert die beste Quelle.
      */
     fun rankSources(sources: List<ResolvedMediaSource>): List<ResolvedMediaSource> {
         val deduped = sources.distinctBy { it.url }
         val sorted = deduped.sortedWith(
             compareByDescending<ResolvedMediaSource> { languagePriority(it) }
+                .thenByDescending { hosterPriority(it) }
                 .thenByDescending { formatPriority(it) }
                 .thenBy { it.providerName.lowercase() }
         )
@@ -215,12 +216,25 @@ object StreamMatcher {
         }
     }
 
+    private fun hosterPriority(source: ResolvedMediaSource): Int {
+        val label = source.hosterLabel.lowercase()
+        val url = source.url.lowercase()
+        return when {
+            voeHosterRegex.containsMatchIn(label) || "voe-network" in url || "voe." in url -> 3
+            listOf("filemoon", "vidmoly", "streamix", "vidara", "firestream", "vidhide", "streamwish")
+                .any { it in label } -> 2
+            else -> 1
+        }
+    }
+
     private fun formatPriority(source: ResolvedMediaSource): Int = when (source.formatLabel) {
         "HLS" -> 3
         "MP4" -> 2
         "DASH" -> 2
         else -> 1
     }
+
+    private val voeHosterRegex = Regex("""\bvoe\b""")
 
     private fun scoreCandidate(
         candidateTitle: String,

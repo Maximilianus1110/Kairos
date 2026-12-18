@@ -682,6 +682,9 @@ internal fun TvSourcePickerDialog(
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var activeVerificationUrl by remember { mutableStateOf<String?>(null) }
+    var activeVerificationLabel by remember { mutableStateOf("") }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -810,14 +813,28 @@ internal fun TvSourcePickerDialog(
                     }
                 }
 
+                val verifyGate = if (!update.isLoading && update.sources.isEmpty()) update.fallbackGate else null
+                val verifyUrl = verifyGate?.verificationUrl
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (!verifyUrl.isNullOrBlank()) {
+                        TvButton(
+                            text = "Prüfung öffnen",
+                            modifier = Modifier.focusRequester(firstFocus),
+                            primary = true,
+                            symbol = TvSymbol.SHIELD,
+                            onClick = {
+                                activeVerificationLabel = verifyGate.providerNames.joinToString(", ").ifBlank { "Anbieter" }
+                                activeVerificationUrl = verifyUrl
+                            }
+                        )
+                    }
                     if (!update.isLoading) {
                         TvButton(
                             text = "Erneut suchen",
-                            modifier = if (update.sources.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = if (update.sources.isEmpty() && verifyUrl.isNullOrBlank()) Modifier.focusRequester(firstFocus) else Modifier,
                             symbol = TvSymbol.REFRESH,
                             onClick = onRetry
                         )
@@ -831,6 +848,18 @@ internal fun TvSourcePickerDialog(
                 }
             }
         }
+    }
+
+    activeVerificationUrl?.let { url ->
+        TvBrowserVerificationDialog(
+            providerLabel = activeVerificationLabel,
+            verificationUrl = url,
+            onVerified = {
+                activeVerificationUrl = null
+                onRetry()
+            },
+            onDismiss = { activeVerificationUrl = null }
+        )
     }
 }
 

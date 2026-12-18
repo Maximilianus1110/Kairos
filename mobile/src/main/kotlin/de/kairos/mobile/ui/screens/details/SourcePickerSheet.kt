@@ -45,6 +45,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import de.kairos.mobile.R
 import de.kairos.mobile.ui.components.KairosBottomSheet
+import de.kairos.mobile.ui.components.KairosPrimaryButton
 import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.mobile.ui.theme.KairosShapes
 import de.kairos.mobile.ui.theme.KairosSpacing
@@ -66,9 +67,12 @@ fun SourcePickerSheet(
     posterUrl: String?,
     update: SourceResolutionUpdate,
     onSelectSource: (ResolvedMediaSource) -> Unit,
+    onRetry: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var statusExpanded by remember { mutableStateOf(false) }
+    var activeVerificationUrl by remember { mutableStateOf<String?>(null) }
+    var activeVerificationLabel by remember { mutableStateOf("") }
     val showStatusDetails = statusExpanded || (!update.isLoading && update.sources.isEmpty())
 
     KairosBottomSheet(onDismissRequest = onDismiss) {
@@ -170,27 +174,42 @@ fun SourcePickerSheet(
                         val noticeText = gate?.userMessage() ?: stringResource(R.string.sources_empty)
                         val borderColor = if (gate != null) KairosColors.Warning.copy(alpha = 0.65f) else KairosColors.Border
                         val iconTint = if (gate != null) KairosColors.Warning else KairosColors.TextMuted
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(KairosShapes.Card)
                                 .background(KairosColors.Surface)
                                 .border(1.dp, borderColor, KairosShapes.Card)
                                 .padding(KairosSpacing.Md),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                            verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudOff,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = noticeText,
-                                style = KairosTextStyles.Body,
-                                color = if (gate != null) KairosColors.TextPrimary else KairosColors.TextSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudOff,
+                                    contentDescription = null,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = noticeText,
+                                    style = KairosTextStyles.Body,
+                                    color = if (gate != null) KairosColors.TextPrimary else KairosColors.TextSecondary
+                                )
+                            }
+                            val verifyUrl = gate?.verificationUrl
+                            if (!verifyUrl.isNullOrBlank()) {
+                                KairosPrimaryButton(
+                                    text = "Prüfung im Browser-Fenster öffnen",
+                                    onClick = {
+                                        activeVerificationLabel = gate.providerNames.joinToString(", ").ifBlank { "Anbieter" }
+                                        activeVerificationUrl = verifyUrl
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 } else {
@@ -241,6 +260,18 @@ fun SourcePickerSheet(
                 }
             }
         }
+    }
+
+    activeVerificationUrl?.let { url ->
+        BrowserVerificationDialog(
+            providerLabel = activeVerificationLabel,
+            verificationUrl = url,
+            onVerified = {
+                activeVerificationUrl = null
+                onRetry()
+            },
+            onDismiss = { activeVerificationUrl = null }
+        )
     }
 }
 

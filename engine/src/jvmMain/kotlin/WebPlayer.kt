@@ -59,7 +59,7 @@ internal suspend fun requestSite(
         var activePayload = payload
         var activeForm = form
         var activeExtraHeaders = extraHeaders
-        repeat(5) {
+        repeat(12) {
             val uri = URI(address)
             // SSRF-Schutz über den aktiven Resolver (DoH oder System-DNS): niemals lokale/private Netze ansprechen.
             require(KairosNetworkConfig.dns.lookup(uri.host).none {
@@ -67,13 +67,18 @@ internal suspend fun requestSite(
                     it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
                     it.hostAddress.startsWith("fc", true) || it.hostAddress.startsWith("fd", true)
             })
+            val browserSession = KairosBrowserCookies.forHost(uri.host)
             val reqBuilder = Request.Builder()
                 .url(address)
-                .header("User-Agent", PLAYER_AGENT)
+                .header("User-Agent", browserSession?.userAgent ?: PLAYER_AGENT)
                 .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
             if (referer != null) reqBuilder.header("Referer", referer)
-            cookies?.get(uri, emptyMap())?.forEach { (key, values) ->
-                values.forEach { reqBuilder.addHeader(key, it) }
+            val sessionCookieValues = cookies?.get(uri, emptyMap())
+                ?.filterKeys { it.equals("Cookie", ignoreCase = true) }
+                ?.values?.flatten().orEmpty()
+            val mergedCookie = KairosBrowserCookies.mergeCookieHeader(sessionCookieValues, browserSession?.cookieHeader)
+            if (!mergedCookie.isNullOrBlank()) {
+                reqBuilder.header("Cookie", mergedCookie)
             }
             if (activePayload != null || activeForm != null) {
                 val mediaType = (if (activeForm == null) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=UTF-8")
@@ -169,14 +174,42 @@ internal fun detectStreamGate(
         "nur für registrierte" in lowerBody || "nur fuer registrierte" in lowerBody ||
         "please log in" in lowerBody || "sign in to continue" in lowerBody
 
-    val hasCaptcha = "g-recaptcha" in lowerBody || "recaptcha/api.js" in lowerBody ||
+    // Echte Anti-Bot-/Challenge-Seiten (Cloudflare, DDoS-Guard, Turnstile, Altcha)
+    val hasStrongBotChallenge = "/.well-known/ddos-guard/js-challenge/" in lowerBody ||
+        "<title>ddos-guard</title>" in lowerBody ||
+        "checking your browser before accessing" in lowerBody ||
+        "/cdn-cgi/challenge-platform" in lowerBody ||
+        "attention required! | cloudflare" in lowerBody ||
+        "<title>just a moment...</title>" in lowerBody ||
+        "cf-turnstile" in lowerBody ||
+        "challenges.cloudflare.com" in lowerBody ||
+        "altcha-widget" in lowerBody ||
+        "verify you are human" in lowerBody ||
+        "sicherheitsprüfung" in lowerBody ||
+        "kein roboter" in lowerBody ||
+        (statusCode in setOf(403, 429, 503) && ("ddos-guard" in lowerBody || "just a moment..." in lowerBody))
+
+    // Wenn eine HTTP-200-Seite bereits einen entsperrten Video-Player enthält (z. B. DoodStream/Playmogo),
+    // darf ein verstecktes reCAPTCHA im Report-/Footer-Formular keinen Fehlalarm auslösen.
+    val isUnlockedPlayerPage = statusCode == 200 && !hasStrongBotChallenge && (
+        "/pass_md5/" in lowerBody ||
+            "jwplayer" in lowerBody ||
+            "video-js" in lowerBody ||
+            "videojs(" in lowerBody ||
+            "<video" in lowerBody ||
+            "plyr" in lowerBody ||
+            "clappr" in lowerBody ||
+            "hls.js" in lowerBody ||
+            "eval(function(p,a,c,k,e," in lowerBody
+        )
+    if (isUnlockedPlayerPage) return null
+
+    val hasCaptchaWidget = "g-recaptcha" in lowerBody || "recaptcha/api.js" in lowerBody ||
         "h-captcha" in lowerBody || "hcaptcha.com" in lowerBody ||
-        "cf-turnstile" in lowerBody || "challenges.cloudflare.com" in lowerBody ||
-        "/cdn-cgi/challenge-platform" in lowerBody || "attention required! | cloudflare" in lowerBody ||
-        "just a moment..." in lowerBody || "ddos-guard" in lowerBody ||
-        "verify you are human" in lowerBody || "sicherheitsprüfung" in lowerBody ||
-        "kein roboter" in lowerBody || "grecaptcha" in lowerBody ||
-        captchaMarkerRegex.containsMatchIn(lowerBody)
+        captchaTitleRegex.containsMatchIn(lowerBody) ||
+        (statusCode in setOf(403, 429, 503) && captchaMarkerRegex.containsMatchIn(lowerBody))
+
+    val hasCaptcha = hasStrongBotChallenge || hasCaptchaWidget
 
     return when {
         // Bei Serienstream/AniWorld erscheint bei "Geschützter Link" oft ein Login-Hinweis + Gast-CAPTCHA:
@@ -188,7 +221,8 @@ internal fun detectStreamGate(
     }
 }
 
-private val captchaMarkerRegex = Regex("""(?:class|id|name)\s*=\s*["'][^"']*captcha[^"']*["']|<title>[^<]*captcha[^<]*</title>""")
+private val captchaTitleRegex = Regex("""<title>[^<]*captcha[^<]*</title>""")
+private val captchaMarkerRegex = Regex("""(?:class|id|name)\s*=\s*["'][^"']*captcha[^"']*["']""")
 
 internal class WebPlayer(
     private val fetch: SiteFetch = ::fetchSite,
@@ -197,7 +231,8 @@ internal class WebPlayer(
     private data class EmbedOutcome(
         val streams: List<ResolvedStream> = emptyList(),
         val gate: StreamGateReason? = null,
-        val hosterLabel: String? = null
+        val hosterLabel: String? = null,
+        val blockedUrl: String? = null
     )
 
     suspend fun sources(embeds: List<Embed>): List<ResolvedStream> =
@@ -209,18 +244,25 @@ internal class WebPlayer(
         fetchOverride: SiteFetch? = null
     ): StreamResolutionResult = supervisorScope {
         val activeFetch = fetchOverride ?: fetch
-        val candidates = embeds.distinctBy(Embed::url).take(10)
+        // Innerhalb jeder Sprachstufe VOE nach vorne ziehen, damit VOE immer im ersten Batch aufgelöst wird.
+        val candidates = embeds.distinctBy(Embed::url)
+            .sortedWith(compareBy<Embed>({ embedLanguageRank(it) }, { if (isVoeEmbed(it)) 0 else 1 }))
+            .take(10)
         val outcomes = candidates.chunked(5).flatMap { batch ->
             batch.map { embed -> async {
                 try {
-                    kotlinx.coroutines.withTimeoutOrNull(8_500L) {
+                    kotlinx.coroutines.withTimeoutOrNull(10_000L) {
                         resolveOutcome(embed, 0, activeFetch, supportsAccountLogin)
                     } ?: EmbedOutcome()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: SiteHttpException) {
                     val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
-                    EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+                    EmbedOutcome(
+                        gate = gate,
+                        hosterLabel = embed.label.takeIf { gate != null },
+                        blockedUrl = e.url.takeIf { gate != null }
+                    )
                 } catch (_: Exception) {
                     EmbedOutcome()
                 }
@@ -240,11 +282,14 @@ internal class WebPlayer(
         } else {
             StreamGateReason.CAPTCHA_REQUIRED
         }
-        val hosters = gated.mapNotNull { it.hosterLabel?.takeIf(String::isNotBlank) }.distinct()
+        val matching = gated.filter { it.gate == primaryGate }
+        val hosters = matching.mapNotNull { it.hosterLabel?.takeIf(String::isNotBlank) }.distinct()
+        val blockedUrl = matching.firstNotNullOfOrNull { it.blockedUrl }
         StreamResolutionResult(
             streams = emptyList(),
             blockedBy = primaryGate,
-            blockedHosters = hosters
+            blockedHosters = hosters,
+            blockedUrl = blockedUrl
         )
     }
 
@@ -252,15 +297,17 @@ internal class WebPlayer(
         embed: Embed,
         depth: Int,
         activeFetch: SiteFetch,
-        supportsAccountLogin: Boolean
+        supportsAccountLogin: Boolean,
+        visited: Set<String> = emptySet()
     ): EmbedOutcome {
         val url = webAddress(embed.referer, embed.url) ?: return EmbedOutcome()
-        if (isPlaceholder(url)) return EmbedOutcome()
+        if (url in visited || isPlaceholder(url)) return EmbedOutcome()
         if (format(url) != null) return EmbedOutcome(listOf(link(url, embed.label, embed.referer)))
         val streamix = streamixStream(url, embed.label)
         if (streamix != null) return EmbedOutcome(listOf(streamix))
         val response = activeFetch(url, embed.referer)
         if (isPlaceholder(response.url)) return EmbedOutcome()
+        val nextVisited = visited + url + response.url
         if (response.type.startsWith("video/") || "mpegurl" in response.type || "dash+xml" in response.type) {
             val mime = when {
                 "mpegurl" in response.type -> "application/x-mpegURL"
@@ -276,28 +323,42 @@ internal class WebPlayer(
         val markup = response.document()
         if (depth < 2 && isCatalogEmbed(response.url)) {
             val nestedOutcomes = catalogEmbeds(response, post = post).take(6).map {
-                try { resolveOutcome(it, depth + 1, activeFetch, supportsAccountLogin) }
+                try { resolveOutcome(it, depth + 1, activeFetch, supportsAccountLogin, nextVisited) }
                 catch (e: CancellationException) { throw e }
                 catch (e: SiteHttpException) {
                     val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
-                    EmbedOutcome(gate = gate, hosterLabel = it.label.takeIf { gate != null })
+                    EmbedOutcome(
+                        gate = gate,
+                        hosterLabel = it.label.takeIf { gate != null },
+                        blockedUrl = e.url.takeIf { gate != null }
+                    )
                 }
                 catch (_: Exception) { EmbedOutcome() }
             }
             val streams = nestedOutcomes.flatMap { it.streams }
             if (streams.isNotEmpty()) return EmbedOutcome(streams)
-            val gate = nestedOutcomes.firstNotNullOfOrNull { it.gate }
-            return EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+            val gated = nestedOutcomes.firstOrNull { it.gate != null }
+            return EmbedOutcome(
+                gate = gated?.gate,
+                hosterLabel = embed.label.takeIf { gated != null },
+                blockedUrl = gated?.blockedUrl
+            )
         }
         val redirected = streamixStream(response.url, embed.label)
         if (redirected != null) return EmbedOutcome(listOf(redirected))
         val firestream = firestreamStream(response.url, embed.label, markup)
         if (firestream != null) return EmbedOutcome(listOf(firestream))
+        val rawScript = markup.select("script:not([src])").joinToString("\n") { it.data() }
+        val unpacked = unpackPacker(rawScript)
+        val script = if (unpacked.isNotBlank()) "$rawScript\n$unpacked" else rawScript
+        // VOE vor generischen Skript-Mustern auflösen, da VOE-Seiten Decoy-/Köder-URLs enthalten können.
+        val voe = voeStreams(response.url, embed.label, markup, script, activeFetch)
+        if (voe.isNotEmpty()) return EmbedOutcome(voe)
+        val dood = doodstreamStream(response.url, embed.label, script, activeFetch)
+        if (dood != null) return EmbedOutcome(listOf(dood))
         val media = markup.select("video[src], video source[src], video[data-src], video source[data-src]")
             .map { it.attr("src").ifBlank { it.attr("data-src") } }
-        val script = markup.select("script:not([src])").joinToString("\n") { it.data() }
-        val discovered = media + sourceFields(script) + encodedSources(script) +
-            voeSources(response.url, markup, activeFetch) + streamtapeUrl(script).orEmpty()
+        val discovered = media + sourceFields(script) + encodedSources(script) + streamtapeUrl(script).orEmpty()
         val links = discovered.mapNotNull { item ->
             webAddress(response.url, item)?.takeUnless { it == response.url }
         }.filter { !isPlaceholder(it) && (format(it) != null || "/get_video?" in it) }
@@ -305,35 +366,88 @@ internal class WebPlayer(
         if (links.isNotEmpty()) return EmbedOutcome(links)
 
         val pageGate = detectStreamGate(response.url, 200, response.body, supportsAccountLogin)
-        if (depth >= 2) {
-            return EmbedOutcome(gate = pageGate, hosterLabel = embed.label.takeIf { pageGate != null })
+        if (depth >= 5) {
+            return EmbedOutcome(
+                gate = pageGate,
+                hosterLabel = embed.label.takeIf { pageGate != null },
+                blockedUrl = response.url.takeIf { pageGate != null }
+            )
         }
 
-        val nested = markup.select("iframe[allowfullscreen][src], iframe[data-src], #player-embed iframe[src]")
-            .map { it.attr("data-src").ifBlank { it.attr("src") } } +
-            listOfNotNull(playerRedirect.find(script)?.groupValues?.get(1))
+        val metaRefresh = markup.select("meta[http-equiv]")
+            .filter { it.attr("http-equiv").equals("refresh", ignoreCase = true) }
+            .mapNotNull { metaRefreshUrl.find(it.attr("content"))?.groupValues?.get(1) }
+        val nested = markup.select(
+            "iframe[allowfullscreen][src], iframe[data-src], iframe[src*=/e/], iframe[src*=/embed/], #player-embed iframe[src]"
+        ).map { it.attr("data-src").ifBlank { it.attr("src") } } +
+            listOfNotNull(playerRedirect.find(script)?.groupValues?.get(1)) +
+            metaRefresh
         val frames = nested.mapNotNull { webAddress(response.url, it) }
-            .filter { it != response.url && !isTrailer(it) && "/ad" !in URI(it).path }
+            .filter { it !in nextVisited && !isTrailer(it) && "/ad" !in URI(it).path }
             .distinct().take(2)
         if (frames.isEmpty()) {
-            return EmbedOutcome(gate = pageGate, hosterLabel = embed.label.takeIf { pageGate != null })
+            return EmbedOutcome(
+                gate = pageGate,
+                hosterLabel = embed.label.takeIf { pageGate != null },
+                blockedUrl = response.url.takeIf { pageGate != null }
+            )
         }
         val childOutcomes = frames.map {
-            try { resolveOutcome(Embed(it, embed.label, response.url), depth + 1, activeFetch, supportsAccountLogin) }
+            try { resolveOutcome(Embed(it, embed.label, response.url), depth + 1, activeFetch, supportsAccountLogin, nextVisited) }
             catch (e: CancellationException) { throw e }
             catch (e: SiteHttpException) {
                 val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
-                EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+                EmbedOutcome(
+                    gate = gate,
+                    hosterLabel = embed.label.takeIf { gate != null },
+                    blockedUrl = e.url.takeIf { gate != null }
+                )
             }
             catch (_: Exception) { EmbedOutcome() }
         }
         val childStreams = childOutcomes.flatMap { it.streams }
         if (childStreams.isNotEmpty()) return EmbedOutcome(childStreams)
-        val childGate = childOutcomes.firstNotNullOfOrNull { it.gate } ?: pageGate
-        return EmbedOutcome(gate = childGate, hosterLabel = embed.label.takeIf { childGate != null })
+        val childGated = childOutcomes.firstOrNull { it.gate != null }
+        val finalGate = childGated?.gate ?: pageGate
+        return EmbedOutcome(
+            gate = finalGate,
+            hosterLabel = embed.label.takeIf { finalGate != null },
+            blockedUrl = childGated?.blockedUrl ?: response.url.takeIf { finalGate != null }
+        )
     }
 
-    // Public player APIs from the Streamix and FireStream ResolveURL adapters (GPLv3).
+    // Public player APIs from the Streamix, FireStream, and DoodStream ResolveURL adapters (GPLv3).
+    private suspend fun doodstreamStream(
+        baseUrl: String,
+        label: String,
+        script: String,
+        activeFetch: SiteFetch
+    ): ResolvedStream? {
+        val passPath = doodPassMd5.find(script)?.groupValues?.get(1) ?: return null
+        val uri = runCatching { URI(baseUrl) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val origin = "https://$host"
+        val passUrl = webAddress(origin, passPath) ?: return null
+        val token = doodToken.find(script)?.groupValues?.get(1)
+            ?: passPath.trimEnd('/').substringAfterLast('/').takeIf(String::isNotBlank)
+            ?: return null
+        val prefix = try {
+            activeFetch(passUrl, "$origin/").body.trim()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        val validPrefix = webAddress(origin, prefix) ?: return null
+        val suffix = buildString(10) {
+            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+            val rng = java.security.SecureRandom()
+            repeat(10) { append(alphabet[rng.nextInt(alphabet.length)]) }
+        }
+        val finalUrl = "$validPrefix$suffix?token=$token&expiry=${System.currentTimeMillis()}"
+        return link(finalUrl, label, "$origin/", mime = "video/mp4")
+    }
+
     private suspend fun streamixStream(url: String, label: String): ResolvedStream? {
         val uri = URI(url)
         val host = uri.host.lowercase()
@@ -375,14 +489,108 @@ internal class WebPlayer(
         return source.copy(headers = source.headers + ("Origin" to origin))
     }
 
-    private suspend fun voeSources(base: String, markup: Document, activeFetch: SiteFetch = fetch): List<String> {
-        val blob = markup.select("script[type=application/json]").firstNotNullOfOrNull { node ->
-            voePayload.matchEntire(node.data().trim())?.let { node to it.groupValues[1] }
-        } ?: return emptyList()
-        val src = blob.first.nextElementSibling()?.takeIf { it.tagName() == "script" }?.attr("src").orEmpty()
-        val js = webAddress(base, src)?.takeIf { URI(it).host == URI(base).host } ?: return emptyList()
-        val noise = voeNoise.find(activeFetch(js, base).body)?.value ?: return emptyList()
-        return decodeVoe(blob.second, voeNoiseEntry.findAll(noise).map { it.groupValues[1] }.toList())
+    private suspend fun voeStreams(
+        base: String,
+        label: String,
+        markup: Document,
+        script: String,
+        activeFetch: SiteFetch = fetch
+    ): List<ResolvedStream> {
+        val candidates = mutableListOf<Pair<String, String?>>()
+
+        // 1. Aktuelles VOE-Format: verschleiertes JSON-Array in <script type="application/json">
+        val jsonScripts = markup.select("script[type=application/json]")
+        val baseHost = runCatching { URI(base).host?.lowercase() }.getOrNull()
+        val fetchedScripts = mutableMapOf<String, String>()
+        for (node in jsonScripts) {
+            val payload = voePayload.matchEntire(node.data().trim())?.groupValues?.get(1) ?: continue
+            // Zuerst sofort mit den bekannten VOE-Standard-Trennzeichen testen (0 Extra-Requests).
+            val directDecoded = decodeVoeMedia(payload, defaultVoeNoise)
+            if (directDecoded.isNotEmpty()) {
+                candidates += directDecoded
+                break
+            }
+            // Fallback: dynamische Trennzeichen-Tabelle (LUT) aus nachgelagertem <script src="...">.
+            val scriptCandidates = buildList {
+                node.nextElementSibling()
+                    ?.takeIf { it.tagName().equals("script", ignoreCase = true) && it.hasAttr("src") }
+                    ?.let { add(it.attr("src")) }
+                markup.select("script[src]").forEach { el ->
+                    val src = el.attr("src")
+                    if (src.isNotBlank()) add(src)
+                }
+            }.mapNotNull { webAddress(base, it) }
+                .distinct()
+                .filterNot { isCommonLibraryScript(it) }
+                .sortedBy { if (runCatching { URI(it).host?.lowercase() }.getOrNull() == baseHost) 0 else 1 }
+                .take(3)
+
+            for (jsUrl in scriptCandidates) {
+                val body = fetchedScripts.getOrPut(jsUrl) {
+                    try {
+                        activeFetch(jsUrl, base).body
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        ""
+                    }
+                }
+                if (body.isBlank()) continue
+                val noiseMatch = voeNoise.find(body)?.value ?: continue
+                val entries = voeNoiseEntry.findAll(noiseMatch).map { it.groupValues[1] }.toList()
+                val decoded = decodeVoeMedia(payload, entries)
+                if (decoded.isNotEmpty()) {
+                    candidates += decoded
+                    break
+                }
+            }
+            if (candidates.isNotEmpty()) break
+        }
+
+        // 2. Fallback für ältere/Mirror-VOE-Seiten mit MKGMa="..."
+        if (candidates.isEmpty()) {
+            voeMkgma.find(script)?.groupValues?.get(1)?.let { raw ->
+                candidates += decodeVoeMedia(raw, listOf("_"))
+            }
+        }
+
+        // 3. Fallback für ältere/Mirror-VOE-Seiten mit a168c='...'
+        if (candidates.isEmpty()) {
+            voeA168c.find(script)?.groupValues?.get(1)?.let { raw ->
+                candidates += decodeVoeA168c(raw)
+            }
+        }
+
+        return candidates.mapNotNull { (rawUrl, fallbackMime) ->
+            val resolved = webAddress(base, rawUrl) ?: return@mapNotNull null
+            if (resolved == base || isPlaceholder(resolved)) return@mapNotNull null
+            link(resolved, label, base, mime = format(resolved) ?: fallbackMime)
+        }.distinctBy(ResolvedStream::url)
+    }
+
+    private fun isCommonLibraryScript(url: String): Boolean {
+        val low = url.lowercase()
+        return listOf(
+            "jquery", "bootstrap", "jwplayer", "video.js", "videojs", "plyr",
+            "hls.js", "hls.min.js", "google-analytics", "googletagmanager",
+            "cloudflareinsights", "recaptcha", "hcaptcha", "turnstile"
+        ).any { it in low }
+    }
+
+    private fun embedLanguageRank(embed: Embed): Int {
+        val low = embed.label.lowercase()
+        return when {
+            "deutsch" in low && "omu" !in low && "sub" !in low -> 0
+            "gersub" in low || "omu" in low || "untertitel" in low -> 2
+            "englisch" in low || "english" in low -> 3
+            else -> 1
+        }
+    }
+
+    private fun isVoeEmbed(embed: Embed): Boolean {
+        val lowLabel = embed.label.lowercase()
+        val lowUrl = embed.url.lowercase()
+        return voeLabelPattern.containsMatchIn(lowLabel) || "voe." in lowUrl
     }
 
     private fun sourceFields(script: String): List<String> = playerSource.findAll(script)
@@ -390,8 +598,7 @@ internal class WebPlayer(
 
     private fun encodedSources(script: String): List<String> = base64Source.findAll(script).take(12)
         .mapNotNull { token ->
-            val raw = token.groupValues[1]
-            runCatching { String(Base64.decode(raw), Charsets.UTF_8) }.getOrNull()
+            decodeBase64Safe(token.groupValues[1])?.toString(Charsets.UTF_8)
         }.flatMap { if (it.startsWith("https://")) listOf(it) else sourceFields(it) }.toList()
 
     private fun streamtapeUrl(script: String): String? {
@@ -407,11 +614,16 @@ internal class WebPlayer(
         return "https:$url&stream=1"
     }
 
-    private fun link(url: String, label: String, referer: String, mime: String? = format(url)) =
-        ResolvedStream(url, label, mime, mapOf("Referer" to referer, "User-Agent" to PLAYER_AGENT))
+    private fun link(url: String, label: String, referer: String, mime: String? = format(url)): ResolvedStream {
+        val refHost = runCatching { URI(referer).host }.getOrNull()
+        val ua = refHost?.let { KairosBrowserCookies.forHost(it)?.userAgent } ?: PLAYER_AGENT
+        return ResolvedStream(url, label, mime, mapOf("Referer" to referer, "User-Agent" to ua))
+    }
 
     private fun isPlaceholder(address: String): Boolean {
-        val host = URI(address).host.lowercase()
+        val lower = address.lowercase()
+        if (baitUrlMarkers.any { it in lower }) return true
+        val host = runCatching { URI(address).host.lowercase() }.getOrNull() ?: return true
         return placeholderHosts.any { host == it || host.endsWith(".$it") }
     }
 
@@ -429,17 +641,33 @@ internal class WebPlayer(
     }
 
     private companion object {
+        val doodPassMd5 = Regex("""['"](/pass_md5/[^'"\s<>]+)['"]""")
+        val doodToken = Regex("""\?token=([A-Za-z0-9_-]+)""")
         val voePayload = Regex("""\[["']([^"'<>]{20,64000})["']\]""")
-        val voeNoise = Regex("""\[(?:'[^\p{L}\p{N}']{2}'[,\]]){1,9}""")
-        val voeNoiseEntry = Regex("""'([^']{2})'""")
+        val voeNoise = Regex("""\[\s*(?:['"][^\p{L}\p{N}'"]{2}['"]\s*,\s*){0,11}['"][^\p{L}\p{N}'"]{2}['"]\s*\]""")
+        val voeNoiseEntry = Regex("""['"]([^'"]{2})['"]""")
+        val voeMkgma = Regex("""MKGMa\s*=\s*["']([^"']{20,64000})["']""")
+        val voeA168c = Regex("""a168c\s*=\s*["']([^"']{20,64000})["']""")
+        val voeLabelPattern = Regex("""\bvoe\b""")
+        val defaultVoeNoise = listOf("@$", "^^", "~@", "%?", "*~", "!!", "#&")
         val playerId = Regex("""/(?:e/|v/)?([A-Za-z0-9_-]+)""")
         val streamixHosts = setOf("vidara.to", "vidara.so", "vidaraa.cc", "vidwara.site", "vidvara.site",
             "kinoger.pw", "ano.cx", "streamix.so", "stmix.io", "vjobaio.com")
         val firestreamHosts = setOf("firestream.to", "firestream.site", "frstream.life")
-        val placeholderHosts = setOf("test-videos.co.uk", "example.com", "example.org", "example.net")
-        val playerSource = Regex("""(?:["']?(?:file|src|hls|mp4|source)["']?\s*[:=]\s*)["']([^"'<>\r\n]+)["']""", RegexOption.IGNORE_CASE)
+        val placeholderHosts = setOf(
+            "test-videos.co.uk", "sample-videos.com", "commondatastorage.googleapis.com",
+            "example.com", "example.org", "example.net"
+        )
+        val baitUrlMarkers = listOf("bigbuckbunny", "big_buck_bunny", "/bbb.mp4")
+        val playerSource = Regex(
+            """(?:["']?(?:file|src|hls[2-4]?|mp4|source|wurl|vsr|surl)["']?\s*[:=]\s*)["']([^"'<>\r\n]+)["']""",
+            RegexOption.IGNORE_CASE
+        )
         val base64Source = Regex("""(?:atob\(\s*|(?:["']?(?:hls|mp4|file)["']?\s*:\s*))["']([A-Za-z0-9+/=]{20,8192})["']""")
-        val playerRedirect = Regex("""(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""")
+        val playerRedirect = Regex(
+            """(?:window\.)?location(?:\.href\s*=\s*|\s*=\s*|\.(?:replace|assign)\(\s*)["']([^"']+)["']"""
+        )
+        val metaRefreshUrl = Regex("""url\s*=\s*['"]?([^'";\s]+)""", RegexOption.IGNORE_CASE)
         val tapeAssignment = Regex("""getElementById\(['"][^'"]+['"]\)\.(?:innerHTML|innerText)\s*=\s*([^;\r\n]+)""")
         val tapePart = Regex("""["']([^"']+)["'][^+]*""")
         val substring = Regex("""substring\((\d+)""")
@@ -453,8 +681,82 @@ internal fun isTrailer(url: String): Boolean {
     }
 }
 
-// Adapted from the GPLv3 VOE ResolveURL decoder. Only player data already present in the page is read.
-internal fun decodeVoe(blob: String, noise: List<String>): List<String> = runCatching {
+// Standard Dean Edwards P.A.C.K.E.R. JS unpacker (used by Filemoon, Vidmoly, Vidsonic, LuluStream, etc.).
+private val packerPattern = Regex(
+    """eval\(function\(p,a,c,k,e,[dr]\)\{.*?\}\('((?:\\.|[^'\\])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\.|[^'\\])*)'\.split\('\|'\)""",
+    RegexOption.DOT_MATCHES_ALL
+)
+private val packerWord = Regex("""\b\w+\b""")
+private const val BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+internal fun unpackPacker(script: String): String {
+    if ("eval(function(p,a,c,k,e," !in script) return ""
+    return packerPattern.findAll(script).take(4).mapNotNull { match ->
+        val payload = match.groupValues[1].replace("\\'", "'").replace("\\\\", "\\")
+        val radix = match.groupValues[2].toIntOrNull()?.coerceIn(2, 62) ?: return@mapNotNull null
+        val symtab = match.groupValues[4].split('|')
+        if (symtab.isEmpty()) return@mapNotNull null
+        packerWord.replace(payload) { wordMatch ->
+            val word = wordMatch.value
+            val idx = decodePackerBase(word, radix)
+            if (idx in symtab.indices && symtab[idx].isNotEmpty()) symtab[idx] else word
+        }
+    }.joinToString("\n")
+}
+
+private fun decodePackerBase(token: String, radix: Int): Int {
+    if (radix <= 36) return token.toIntOrNull(radix) ?: -1
+    var value = 0
+    for (ch in token) {
+        val digit = BASE62.indexOf(ch)
+        if (digit < 0 || digit >= radix) return -1
+        value = value * radix + digit
+    }
+    return value
+}
+
+private val tolerantBase64 = Base64.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL)
+
+private fun decodeBase64Safe(raw: String): ByteArray? = runCatching {
+    val cleaned = raw.replace("\\", "").filterNot(Char::isWhitespace)
+    if (cleaned.isEmpty()) return@runCatching null
+    tolerantBase64.decode(cleaned)
+}.getOrNull()
+
+private val voeFallbackMediaUrl = Regex("""https://[^\s"'<>]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>]*)?""", RegexOption.IGNORE_CASE)
+
+private fun extractVoeJsonMedia(decoded: String): List<Pair<String, String?>> {
+    val json = runCatching { JsonParser.parseString(decoded).asJsonObject }.getOrNull()
+    if (json != null) {
+        val directAllowed = json.get("direct_access_allowed")
+            ?.takeIf { it.isJsonPrimitive }
+            ?.let { runCatching { it.asBoolean }.getOrDefault(true) }
+            ?: true
+        val ordered = buildList {
+            json.string("source").takeIf(String::isNotBlank)?.let { add(it to "application/x-mpegURL") }
+            json.string("hls").takeIf(String::isNotBlank)?.let { add(it to "application/x-mpegURL") }
+            json.string("file").takeIf(String::isNotBlank)?.let { add(it to null) }
+            json.string("mp4").takeIf(String::isNotBlank)?.let { add(it to "video/mp4") }
+            if (directAllowed) {
+                json.string("direct_access_url").takeIf(String::isNotBlank)?.let { add(it to "video/mp4") }
+            }
+        }
+        if (ordered.isNotEmpty()) return ordered.distinctBy { it.first }
+    }
+    return voeFallbackMediaUrl.findAll(decoded).map { match ->
+        val url = match.value
+        val mime = if (".m3u8" in url.lowercase()) "application/x-mpegURL" else "video/mp4"
+        url to mime
+    }.distinctBy { it.first }.toList()
+}
+
+private fun decodeVoeA168c(raw: String): List<Pair<String, String?>> {
+    val bytes = decodeBase64Safe(raw) ?: return emptyList()
+    val reversed = bytes.toString(Charsets.UTF_8).reversed()
+    return extractVoeJsonMedia(reversed)
+}
+
+internal fun decodeVoeMedia(blob: String, noise: List<String>): List<Pair<String, String?>> = runCatching {
     val rotated = buildString(blob.length) {
         blob.forEach { ch ->
             append(when (ch) {
@@ -464,9 +766,14 @@ internal fun decodeVoe(blob: String, noise: List<String>): List<String> = runCat
             })
         }
     }
-    val cleaned = noise.fold(rotated) { text, separator -> text.replace(separator, "") }
-    val first = Base64.decode(cleaned)
-        .map { (it.toInt() - 3).toChar() }.joinToString("").reversed()
-    val data = JsonParser.parseString(String(Base64.decode(first), Charsets.UTF_8)).asJsonObject
-    listOf("file", "source", "direct_access_url").map(data::string).filter(String::isNotBlank).distinct()
+    val cleaned = noise.filter(String::isNotEmpty).fold(rotated) { text, separator -> text.replace(separator, "") }
+    val firstBytes = decodeBase64Safe(cleaned) ?: return@runCatching emptyList()
+    val first = firstBytes.toString(Charsets.UTF_8)
+        .map { (it.code - 3).toChar() }.joinToString("").reversed()
+    val secondBytes = decodeBase64Safe(first) ?: return@runCatching emptyList()
+    extractVoeJsonMedia(secondBytes.toString(Charsets.UTF_8))
 }.getOrDefault(emptyList())
+
+// Adapted from the GPLv3 VOE ResolveURL decoder. Only player data already present in the page is read.
+internal fun decodeVoe(blob: String, noise: List<String>): List<String> =
+    decodeVoeMedia(blob, noise).map { it.first }

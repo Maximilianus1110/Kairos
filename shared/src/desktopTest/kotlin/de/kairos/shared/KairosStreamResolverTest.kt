@@ -41,7 +41,12 @@ class KairosStreamResolverTest {
             val found = streamMap[id].orEmpty()
             if (found.isNotEmpty()) return StreamResolutionResult(found)
             val gate = gateMap[id]
-            return StreamResolutionResult(emptyList(), blockedBy = gate?.first, blockedHosters = gate?.second.orEmpty())
+            return StreamResolutionResult(
+                emptyList(),
+                blockedBy = gate?.first,
+                blockedHosters = gate?.second.orEmpty(),
+                blockedUrl = if (gate != null) "https://serienstream.to/r?t=test" else null
+            )
         }
     }
 
@@ -133,7 +138,22 @@ class KairosStreamResolverTest {
         assertEquals(StreamGateReason.LOGIN_REQUIRED, gate.reason)
         assertEquals(listOf("Serienstream"), gate.providerNames)
         assertEquals(listOf("VOE"), gate.hosters)
+        assertEquals("https://serienstream.to/r?t=test", gate.verificationUrl)
         assertTrue(gate.supportsAccountLogin)
         assertEquals(ProviderCheckOutcome.LOGIN_REQUIRED, onlyGated.providerResults.single().outcome)
+
+        val captchaProvider = FakeProvider(
+            id = "serienstream", name = "Serienstream", hasSeries = true, supportsAccountLogin = true,
+            series = listOf(show1),
+            episodeMap = mapOf(show1.id to listOf(ep1)),
+            gateMap = mapOf(ep1.id to (StreamGateReason.CAPTCHA_REQUIRED to listOf("VOE")))
+        )
+        val onlyCaptcha = KairosStreamResolver(listOf(captchaProvider))
+            .resolveEpisode("Dark", "Dark", "2017", null, 1, 1, setOf("serienstream"))
+            .last()
+        val captchaGate = assertNotNull(onlyCaptcha.fallbackGate)
+        assertEquals(StreamGateReason.CAPTCHA_REQUIRED, captchaGate.reason)
+        assertEquals("https://serienstream.to/r?t=test", captchaGate.verificationUrl)
+        assertFalse("Account-Login" in captchaGate.userMessage())
     }
 }
