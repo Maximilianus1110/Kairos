@@ -2,11 +2,11 @@
   "branch": "dev",
   "channel": "dev",
   "app": "mobile",
-  "versionName": "0.2.0-dev.8",
-  "versionCode": 10008,
-  "commitSha": "7c55b94",
-  "commitMessage": "TV: verankertes Spotlight-Expand-Karussell (Slot 2 + 10%-Animation) & stil-adaptive, voll anwählbare Einstellungen ",
-  "builtAt": "2026-12-18T15:14:29Z",
+  "versionName": "0.2.0-dev.9",
+  "versionCode": 10009,
+  "commitSha": "c899838",
+  "commitMessage": "TV Spotlight Expand: 10%-Zoom entfernt, reines sanftes horizontales Netflix-Scrollen ",
+  "builtAt": "2026-12-18T15:34:06Z",
   "apkPath": "channels/dev/Kairos-Mobile.apk",
   "apkSize": 4693735
 }
