@@ -2,11 +2,11 @@
   "branch": "dev",
   "channel": "dev",
   "app": "mobile",
-  "versionName": "0.2.0-dev.5",
-  "versionCode": 10005,
-  "commitSha": "4f21f82",
-  "commitMessage": "Merge branch 'dev' ",
-  "builtAt": "2026-12-18T13:40:19Z",
+  "versionName": "0.2.0-dev.7",
+  "versionCode": 10007,
+  "commitSha": "10eaa53",
+  "commitMessage": "TV: nahtlose D-Pad-Navigation zwischen Menü/Einstellungen und direkter Zurück-Sprung im Player ",
+  "builtAt": "2026-12-18T14:05:40Z",
   "apkPath": "channels/dev/Kairos-Mobile.apk",
-  "apkSize": 4693731
+  "apkSize": 4693735
 }
