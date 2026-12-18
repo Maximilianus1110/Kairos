@@ -2,11 +2,11 @@
   "branch": "dev",
   "channel": "dev",
   "app": "mobile",
-  "versionName": "0.2.0-dev.14",
-  "versionCode": 10014,
-  "commitSha": "1bee1c1",
-  "commitMessage": "Fix Serienstream v2 nested-anchor search parsing, add suggest/slug fallback, and Laravel CSRF login ",
-  "builtAt": "2026-12-18T17:48:17Z",
+  "versionName": "0.2.0-dev.15",
+  "versionCode": 10015,
+  "commitSha": "186857e",
+  "commitMessage": "Add visible WebView verification flow, browser cookie sync, and Filmpalast/AniWorld series fixes ",
+  "builtAt": "2026-12-18T18:03:42Z",
   "apkPath": "channels/dev/Kairos-Mobile.apk",
   "apkSize": 4746167
 }
