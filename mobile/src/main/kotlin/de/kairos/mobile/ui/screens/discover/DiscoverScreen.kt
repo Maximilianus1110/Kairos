@@ -393,6 +393,7 @@ fun DiscoverScreen(
                         }
                 }
 
+                val filteredContinue = state.filteredContinueWatching()
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Adaptive(minSize = 112.dp),
@@ -406,6 +407,22 @@ fun DiscoverScreen(
                     horizontalArrangement = Arrangement.spacedBy(KairosSpacing.CardGap),
                     verticalArrangement = Arrangement.spacedBy(KairosSpacing.Md)
                 ) {
+                    if (filteredContinue.isNotEmpty()) {
+                        item(
+                            key = "discover_continue_watching",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                        ) {
+                            de.kairos.mobile.ui.screens.home.ContinueWatchingRail(
+                                entries = filteredContinue,
+                                onClickEntry = { entry ->
+                                    val tmdbId = entry.tmdbId ?: entry.progress.item.canonical?.showTmdb ?: entry.progress.item.canonical?.tmdb
+                                    if (tmdbId != null) {
+                                        onOpenDetails(entry.kind, tmdbId)
+                                    }
+                                }
+                            )
+                        }
+                    }
                     items(state.results, key = { it.stableKey }) { item ->
                         PosterCard(
                             title = item.title,

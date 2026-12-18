@@ -5,23 +5,28 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.kairos.mobile.KairosAppContainer
 import de.kairos.mobile.R
+import de.kairos.shared.catalog.ContinueWatchingEntry
+import de.kairos.shared.catalog.ContinueWatchingPlanner
 import de.kairos.shared.catalog.TmdbUnauthorizedException
 import de.kairos.shared.model.HomeSectionId
 import de.kairos.shared.model.MediaKind
 import de.kairos.shared.model.TmdbGenres
 import de.kairos.shared.model.TmdbItem
-import de.kairos.tv.LibraryProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class HomeFilter(@StringRes val labelRes: Int) {
     FOR_YOU(R.string.home_chip_for_you),
@@ -49,13 +54,21 @@ data class HomeUiState(
     val rails: List<HomeRail> = emptyList(),
     val sectionOrder: List<HomeSectionId> = HomeSectionId.DefaultOrder,
     val hiddenSections: Set<HomeSectionId> = HomeSectionId.DefaultHidden,
-    val continueWatching: List<LibraryProgress> = emptyList(),
+    val continueWatching: List<ContinueWatchingEntry> = emptyList(),
     val watchlistKeys: Set<String> = emptySet(),
     val progressByKey: Map<String, Float> = emptyMap(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val unauthorized: Boolean = false
-)
+) {
+    fun filteredContinueWatching(): List<ContinueWatchingEntry> = when (activeFilter) {
+        HomeFilter.FOR_YOU -> continueWatching
+        HomeFilter.MOVIES -> continueWatching.filter { it.matchesFilter(filterKind = MediaKind.MOVIE) }
+        HomeFilter.SERIES -> continueWatching.filter { it.matchesFilter(filterKind = MediaKind.SERIES) }
+        HomeFilter.ANIME -> continueWatching.filter { it.matchesFilter(filterGenreId = 16) }
+        HomeFilter.DOCS -> continueWatching.filter { it.matchesFilter(filterGenreId = 99) }
+    }
+}
 
 /**
  * ViewModel für den Start-Tab: lädt TMDB-Reihen je Filterchip inkl. personalisierter „Vorschläge“,
@@ -100,11 +113,7 @@ class HomeViewModel(
 
     private fun observeLibrary() {
         viewModelScope.launch {
-            container.sync.library.collect { library ->
-                val continueItems = library.progress
-                    .filter { !it.seen && it.progressPercent > 0.5 }
-                    .sortedByDescending { it.updatedAtMs }
-                    .take(20)
+            container.sync.library.collectLatest { library ->
                 val watchlistKeys = library.watchlist.mapTo(HashSet()) { item ->
                     val tmdb = item.canonical?.tmdb
                     if (tmdb != null) {
@@ -123,11 +132,20 @@ class HomeViewModel(
                 }
                 _uiState.update {
                     it.copy(
-                        continueWatching = continueItems,
                         watchlistKeys = watchlistKeys,
                         progressByKey = progressMap
                     )
                 }
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val resolvedContinue = ContinueWatchingPlanner.resolve(
+                    allProgress = library.progress,
+                    fetchDetails = { kind, id -> runCatching { container.tmdb.details(kind, id) }.getOrNull() },
+                    fetchSeasonEpisodes = { tvId, season ->
+                        runCatching { container.tmdb.seasonEpisodes(tvId, season) }.getOrDefault(emptyList())
+                    },
+                    todayIsoDate = today
+                )
+                _uiState.update { it.copy(continueWatching = resolvedContinue) }
             }
         }
     }
