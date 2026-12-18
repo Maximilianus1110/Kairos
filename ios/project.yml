@@ -10,6 +10,9 @@ packages:
     url: https://github.com/googlecast/google-cast-ios-sdk.git
     exactVersion: 4.8.6
 settings:
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
   base:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"

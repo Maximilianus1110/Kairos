@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: ios-app-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: macos-15
@@ -52,3 +52,8 @@ jobs:
           name: Kairos-iOS
           path: ios/build/Kairos-iOS.ipa
           if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Simulator-Screenshots
+          path: ios/build/screenshots
+          if-no-files-found: warn

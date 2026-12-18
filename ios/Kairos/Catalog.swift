@@ -13,10 +13,16 @@ struct JSON {
 }
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-    var encoded: String { addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+    var encoded: String {
+        addingPercentEncoding(
+            withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? ""
+    }
     func or(_ other: String) -> String { isEmpty ? other : self }
     func captures(_ regex: String) -> [String] {
-        guard let pattern = try? NSRegularExpression(pattern: regex, options: [.caseInsensitive,.dotMatchesLineSeparators]) else { return [] }
+        guard
+            let pattern = try? NSRegularExpression(
+                pattern: regex, options: [.caseInsensitive, .dotMatchesLineSeparators])
+        else { return [] }
         return pattern.matches(in: self, range: NSRange(startIndex..., in: self)).compactMap { match in
             guard let r = Range(match.range(at: match.numberOfRanges > 1 ? 1 : 0), in: self) else { return nil }
             return String(self[r])
@@ -50,14 +56,15 @@ struct Title: Codable, Hashable, Identifiable {
         let tv = type.isEmpty ? series : type == "tv"
         let name = row[tv ? "name" : "title"].text
         guard row["id"].int > 0, !name.isEmpty, type != "person" else { return nil }
-        return Title(tmdb: row["id"].int, series: tv, name: name,
-                     original: row[tv ? "original_name" : "original_title"].text,
-                     year: String(row[tv ? "first_air_date" : "release_date"].text.prefix(4)),
-                     synopsis: row["overview"].text, poster: row["poster_path"].text,
-                     backdrop: row["backdrop_path"].text,
-                     genres: row["genre_ids"].list.map(\.int) + row["genres"].list.map { $0["id"].int },
-                     imdb: row["external_ids"]["imdb_id"].text.or(row["imdb_id"].text),
-                     rating: row["vote_average"].double)
+        return Title(
+            tmdb: row["id"].int, series: tv, name: name,
+            original: row[tv ? "original_name" : "original_title"].text,
+            year: String(row[tv ? "first_air_date" : "release_date"].text.prefix(4)),
+            synopsis: row["overview"].text, poster: row["poster_path"].text,
+            backdrop: row["backdrop_path"].text,
+            genres: row["genre_ids"].list.map(\.int) + row["genres"].list.map { $0["id"].int },
+            imdb: row["external_ids"]["imdb_id"].text.or(row["imdb_id"].text),
+            rating: row["vote_average"].double)
     }
 }
 
@@ -119,19 +126,23 @@ actor Catalog {
     }
     func detail(_ title: Title) async throws -> Detail {
         let json = try await get(title.id + "?append_to_response=credits,videos,similar,external_ids")
-        let key = json["videos"]["results"].list.first { $0["site"].text == "YouTube" && $0["type"].text == "Trailer" }?["key"].text
-        return Detail(item: Title.read(json, series: title.series) ?? title,
-                      seasons: json["seasons"].list.map { $0["season_number"].int }.filter { $0 > 0 }.sorted(),
-                      people: json["credits"]["cast"].list.prefix(12).map { $0["name"].text },
-                      similar: json["similar"]["results"].list.compactMap { Title.read($0, series: title.series) },
-                      trailer: key.flatMap { URL(string: "https://www.youtube.com/watch?v=" + $0.encoded) },
-                      genres: json["genres"].list.map { $0["name"].text }, runtime: json["runtime"].int)
+        let key = json["videos"]["results"].list.first {
+            $0["site"].text == "YouTube" && $0["type"].text == "Trailer"
+        }?["key"].text
+        return Detail(
+            item: Title.read(json, series: title.series) ?? title,
+            seasons: json["seasons"].list.map { $0["season_number"].int }.filter { $0 > 0 }.sorted(),
+            people: json["credits"]["cast"].list.prefix(12).map { $0["name"].text },
+            similar: json["similar"]["results"].list.compactMap { Title.read($0, series: title.series) },
+            trailer: key.flatMap { URL(string: "https://www.youtube.com/watch?v=" + $0.encoded) },
+            genres: json["genres"].list.map { $0["name"].text }, runtime: json["runtime"].int)
     }
     func episodes(_ title: Title, _ season: Int) async throws -> [Episode] {
         let data = try await get(title.id + "/season/\(season)")
         return data["episodes"].list.map {
-            Episode(season: season, number: $0["episode_number"].int, name: $0["name"].text,
-                    still: $0["still_path"].text, date: $0["air_date"].text)
+            Episode(
+                season: season, number: $0["episode_number"].int, name: $0["name"].text,
+                still: $0["still_path"].text, date: $0["air_date"].text)
         }
     }
 }
