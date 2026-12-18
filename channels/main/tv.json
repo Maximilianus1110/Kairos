@@ -3,10 +3,10 @@
   "channel": "main",
   "app": "tv",
   "versionName": "0.6.0",
-  "versionCode": 10011,
-  "commitSha": "5a601fa",
-  "commitMessage": "Add provider account logins, fallback gate reporting, and Mobile-to-TV setup sync ",
-  "builtAt": "2026-12-18T16:43:10Z",
+  "versionCode": 10012,
+  "commitSha": "2d9274f",
+  "commitMessage": "Merge branch 'dev' ",
+  "builtAt": "2026-12-18T17:02:16Z",
   "apkPath": "channels/main/Kairos-TV.apk",
-  "apkSize": 3323330
+  "apkSize": 3339714
 }
