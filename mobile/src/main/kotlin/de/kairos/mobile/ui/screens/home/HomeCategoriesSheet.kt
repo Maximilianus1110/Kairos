@@ -40,6 +40,7 @@ import de.kairos.shared.model.HomeSectionId
 @StringRes
 fun HomeSectionId.labelRes(): Int = when (this) {
     HomeSectionId.CONTINUE_WATCHING -> R.string.home_section_continue
+    HomeSectionId.RECOMMENDATIONS -> R.string.home_section_recommendations
     HomeSectionId.POPULAR_MOVIES -> R.string.home_section_popular
     HomeSectionId.NEW_MOVIES -> R.string.home_section_new
     HomeSectionId.POPULAR_SERIES -> R.string.home_section_series_popular

@@ -40,6 +40,7 @@
     <string name="home_chip_anime">Anime</string>
     <string name="home_chip_docs">Dokus</string>
     <string name="home_section_continue">Weiterschauen</string>
+    <string name="home_section_recommendations">Vorschläge</string>
     <string name="home_section_next_episodes">Nächste Episoden</string>
     <string name="home_section_popular">Beliebt auf Kairos</string>
     <string name="home_section_new">Neu hinzugefügt</string>

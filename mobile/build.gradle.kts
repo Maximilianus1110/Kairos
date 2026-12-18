@@ -26,8 +26,8 @@ android {
         applicationId = "de.kairos.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         buildConfigField("String", "DEV_TMDB_TOKEN", "\"$devTmdbToken\"")
     }
 

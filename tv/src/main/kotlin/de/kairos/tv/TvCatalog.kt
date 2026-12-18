@@ -196,6 +196,7 @@ internal fun TvBrowse(
     onSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
     onEntry: (TvCardItem) -> Unit,
+    onLoadMoreShelf: (String) -> Unit = {},
     settings: @Composable (Modifier) -> Unit
 ) {
     val rail = remember { FocusRequester() }
@@ -304,6 +305,9 @@ internal fun TvBrowse(
                                             onFocused = {
                                                 spotlight = entry
                                                 activeKey = key
+                                                if (index >= shelf.entries.size - 4) {
+                                                    onLoadMoreShelf(shelf.id)
+                                                }
                                             },
                                             onClick = { onEntry(entry) }
                                         )

@@ -170,7 +170,12 @@ class KairosPreferences(
             }
         }.getOrNull()
         val fullOrder = if (savedOrder != null) {
-            (savedOrder + HomeSectionId.DefaultOrder).distinct()
+            val merged = savedOrder.toMutableList()
+            if (HomeSectionId.RECOMMENDATIONS !in merged) {
+                val insertAt = (merged.indexOf(HomeSectionId.CONTINUE_WATCHING) + 1).coerceIn(0, merged.size)
+                merged.add(insertAt, HomeSectionId.RECOMMENDATIONS)
+            }
+            (merged + HomeSectionId.DefaultOrder).distinct()
         } else {
             HomeSectionId.DefaultOrder
         }

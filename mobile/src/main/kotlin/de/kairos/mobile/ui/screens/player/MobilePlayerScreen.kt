@@ -4,6 +4,7 @@ package de.kairos.mobile.ui.screens.player
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -70,6 +72,12 @@ import kotlin.math.roundToInt
 
 private enum class PlayerGestureZone { NONE, BRIGHTNESS, VOLUME }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 private val PlaybackSpeedOptions: List<Pair<Float, String>> = listOf(
     0.5f to "0,5×",
     0.75f to "0,75×",
@@ -96,7 +104,8 @@ fun MobilePlayerScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     val settings by container.preferences.state.collectAsStateWithLifecycle()
     val liveRequest by container.playback.collectAsStateWithLifecycle()
@@ -105,10 +114,9 @@ fun MobilePlayerScreen(
 
     var landscapePreferred by remember { mutableStateOf(true) }
 
-    // Immersive System-Bars + Landscape-Start + Keep-Screen-On
+    // Immersive System-Bars + Landscape-Start
     DisposableEffect(activity, landscapePreferred) {
         val window = activity?.window
-        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (activity != null) {
             activity.requestedOrientation = if (landscapePreferred) {
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -116,20 +124,16 @@ fun MobilePlayerScreen(
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             }
         }
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window?.attributes = window?.attributes?.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
             controller?.show(WindowInsetsCompat.Type.systemBars())
             if (activity != null) {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
-            @Suppress("UNUSED_EXPRESSION")
-            previousOrientation
         }
     }
 
@@ -137,6 +141,7 @@ fun MobilePlayerScreen(
         ExoPlayer.Builder(context).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
+            setWakeMode(C.WAKE_MODE_NETWORK)
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setPreferredAudioLanguage("de")
                 .build()
@@ -508,6 +513,20 @@ fun MobilePlayerScreen(
     var dragBrightness by remember { mutableFloatStateOf(0.5f) }
     var dragVolume by remember { mutableFloatStateOf(0.5f) }
 
+    val keepAwake = (isPlaying || buffering || loadingEpisode) && !ended && errorMessage == null
+    DisposableEffect(activity, view, keepAwake) {
+        view.keepScreenOn = keepAwake
+        if (keepAwake) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            view.keepScreenOn = false
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     val activeSegment = if (ended || errorMessage != null) null else findActiveSegment(segments, positionMs, durationMs)
 
     Box(
@@ -610,11 +629,18 @@ fun MobilePlayerScreen(
                     useController = false
                     isFocusable = false
                     isClickable = false
+                    keepScreenOn = keepAwake
                     this.player = player
                 }
             },
+            update = { playerView ->
+                playerView.keepScreenOn = keepAwake
+            },
             modifier = Modifier.fillMaxSize(),
-            onRelease = { it.player = null }
+            onRelease = {
+                it.keepScreenOn = false
+                it.player = null
+            }
         )
 
         MobilePlayerOverlay(

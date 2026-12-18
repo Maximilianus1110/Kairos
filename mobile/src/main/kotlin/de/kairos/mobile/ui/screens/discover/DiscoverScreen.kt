@@ -380,6 +380,19 @@ fun DiscoverScreen(
             }
 
             else -> {
+                androidx.compose.runtime.LaunchedEffect(gridState, state.query, state.filter) {
+                    androidx.compose.runtime.snapshotFlow {
+                        val info = gridState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        lastVisible to info.totalItemsCount
+                    }
+                        .collect { (lastVisible, total) ->
+                            if (total > 0 && lastVisible >= total - 6) {
+                                viewModel.loadNextPage()
+                            }
+                        }
+                }
+
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Adaptive(minSize = 112.dp),
@@ -400,6 +413,25 @@ fun DiscoverScreen(
                             subtitle = item.year.takeIf(String::isNotBlank),
                             onClick = { onOpenDetails(item.kind, item.id) }
                         )
+                    }
+                    if (state.isLoadingMore) {
+                        item(
+                            key = "discover_loading_more",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = KairosSpacing.Md),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    color = KairosColors.Primary,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

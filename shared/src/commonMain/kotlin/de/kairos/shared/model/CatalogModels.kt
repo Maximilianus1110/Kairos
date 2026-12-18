@@ -25,6 +25,7 @@ enum class SourceSelectionMode {
  */
 enum class HomeSectionId(val defaultVisible: Boolean) {
     CONTINUE_WATCHING(true),
+    RECOMMENDATIONS(true),
     POPULAR_MOVIES(true),
     NEW_MOVIES(true),
     POPULAR_SERIES(true),

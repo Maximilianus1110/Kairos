@@ -2,7 +2,11 @@
 
 package de.kairos.tv
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -15,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -32,6 +37,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private val TV_SPEED_PRESETS = listOf(
     0.5f to "0,5×",
@@ -65,6 +76,8 @@ internal fun KairosPlayer(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
     val currentSources by rememberUpdatedState(sources)
     val progressCallback by rememberUpdatedState(onProgress)
     val nextCallback by rememberUpdatedState(onNext)
@@ -74,6 +87,7 @@ internal fun KairosPlayer(
         ExoPlayer.Builder(context).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
+            setWakeMode(C.WAKE_MODE_NETWORK)
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setPreferredAudioLanguage("de")
                 .build()
@@ -337,6 +351,20 @@ internal fun KairosPlayer(
         }
     }
 
+    val keepAwake = (playing || buffering) && !ended && error == null
+    DisposableEffect(activity, view, keepAwake) {
+        view.keepScreenOn = keepAwake
+        if (keepAwake) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            view.keepScreenOn = false
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     val segment = if (ended || error != null) null else findActiveSegment(segments, positionMs, durationMs)
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { key ->
@@ -363,12 +391,17 @@ internal fun KairosPlayer(
                     useController = false
                     isFocusable = false
                     isClickable = false
+                    keepScreenOn = keepAwake
                     this.player = player
                 }
             },
+            update = { it.keepScreenOn = keepAwake },
             modifier = Modifier.fillMaxSize(),
             onReset = null,
-            onRelease = { it.player = null },
+            onRelease = {
+                it.keepScreenOn = false
+                it.player = null
+            },
         )
         Box(Modifier.fillMaxSize().focusRequester(videoFocus).focusable(enabled = !controlsVisible))
         PlayerOverlay(

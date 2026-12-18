@@ -21,12 +21,16 @@ data class DiscoverUiState(
     val filter: DiscoverFilter = DiscoverFilter(),
     val results: List<TmdbItem> = emptyList(),
     val recentSearches: List<String> = emptyList(),
+    val currentPage: Int = 1,
+    val hasMore: Boolean = true,
     val isLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
     val errorMessage: String? = null
 )
 
 /**
- * ViewModel für Entdecken & Suche mit Debounce, letzten Suchanfragen und TMDB-Filtern.
+ * ViewModel für Entdecken & Suche mit Debounce, letzten Suchanfragen, TMDB-Filtern
+ * und automatischem Endlos-Nachladen (Pagination) für Suche & Filter-Grid.
  */
 class DiscoverViewModel(
     private val container: KairosAppContainer
@@ -36,6 +40,7 @@ class DiscoverViewModel(
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -101,29 +106,85 @@ class DiscoverViewModel(
 
     fun retry() = reload(debounced = false)
 
+    fun loadNextPage() {
+        val state = _uiState.value
+        if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+        val nextPage = state.currentPage + 1
+        if (nextPage > MAX_PAGES) {
+            _uiState.update { it.copy(hasMore = false) }
+            return
+        }
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            try {
+                val batch = fetchPage(state.query, state.filter, nextPage)
+                _uiState.update { current ->
+                    // Prüfen, ob sich Suche/Filter inzwischen geändert haben
+                    if (current.query != state.query || current.filter != state.filter) {
+                        current
+                    } else {
+                        val existing = current.results.mapTo(HashSet()) { it.stableKey }
+                        val fresh = batch.filter { it.stableKey !in existing }
+                        current.copy(
+                            results = (current.results + fresh).distinctBy { it.stableKey },
+                            currentPage = nextPage,
+                            hasMore = batch.isNotEmpty() && nextPage < MAX_PAGES,
+                            isLoadingMore = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isLoadingMore = false) }
+            }
+        }
+    }
+
+    private suspend fun fetchPage(query: String, filter: DiscoverFilter, page: Int): List<TmdbItem> {
+        return if (query.isNotBlank()) {
+            container.tmdb.search(query, filter.kind, page = page)
+                .let { list ->
+                    val byGenre = filter.genreId?.let { g ->
+                        list.filter { g in it.genreIds }
+                    } ?: list
+                    val byYear = filter.year?.let { y ->
+                        byGenre.filter { it.year == y.toString() }
+                    } ?: byGenre
+                    byYear
+                }
+        } else {
+            container.tmdb.discover(filter, page = page)
+        }
+    }
+
     private fun reload(debounced: Boolean) {
         loadJob?.cancel()
+        loadMoreJob?.cancel()
         loadJob = viewModelScope.launch {
             if (debounced) delay(320)
             val snapshot = _uiState.value
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    isLoadingMore = false,
+                    currentPage = 1,
+                    hasMore = true,
+                    errorMessage = null
+                )
+            }
             try {
-                val items = if (snapshot.query.isNotBlank()) {
-                    container.tmdb.search(snapshot.query, snapshot.filter.kind)
-                        .let { list ->
-                            val byGenre = snapshot.filter.genreId?.let { g ->
-                                list.filter { g in it.genreIds }
-                            } ?: list
-                            val byYear = snapshot.filter.year?.let { y ->
-                                byGenre.filter { it.year == y.toString() }
-                            } ?: byGenre
-                            byYear
-                        }
-                } else {
-                    container.tmdb.discover(snapshot.filter)
-                }
+                val items = fetchPage(snapshot.query, snapshot.filter, page = 1)
                 _uiState.update {
-                    it.copy(results = items, isLoading = false, errorMessage = null)
+                    it.copy(
+                        results = items.distinctBy { item -> item.stableKey },
+                        currentPage = 1,
+                        hasMore = items.isNotEmpty(),
+                        isLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = null
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -131,10 +192,15 @@ class DiscoverViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
+                        isLoadingMore = false,
                         errorMessage = e.message ?: "Suche fehlgeschlagen."
                     )
                 }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_PAGES = 30
     }
 }

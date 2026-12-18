@@ -49,14 +49,56 @@ class TmdbClient(
         }
     }
 
-    suspend fun trendingAll(): List<TmdbItem> =
-        TmdbJsonParser.parseItemList(getCached("trending/all/week?language=de-DE"))
+    suspend fun trendingAll(page: Int = 1): List<TmdbItem> =
+        TmdbJsonParser.parseItemList(getCached("trending/all/week?language=de-DE&page=$page"))
 
-    suspend fun trendingMovies(): List<TmdbItem> =
-        TmdbJsonParser.parseItemList(getCached("trending/movie/week?language=de-DE"), MediaKind.MOVIE)
+    suspend fun trendingMovies(page: Int = 1): List<TmdbItem> =
+        TmdbJsonParser.parseItemList(getCached("trending/movie/week?language=de-DE&page=$page"), MediaKind.MOVIE)
 
-    suspend fun trendingSeries(): List<TmdbItem> =
-        TmdbJsonParser.parseItemList(getCached("trending/tv/week?language=de-DE"), MediaKind.SERIES)
+    suspend fun trendingSeries(page: Int = 1): List<TmdbItem> =
+        TmdbJsonParser.parseItemList(getCached("trending/tv/week?language=de-DE&page=$page"), MediaKind.SERIES)
+
+    suspend fun recommendations(kind: MediaKind, tmdbId: Int, page: Int = 1): List<TmdbItem> {
+        if (tmdbId <= 0) return emptyList()
+        val endpoint = if (kind == MediaKind.SERIES) "tv/$tmdbId/recommendations" else "movie/$tmdbId/recommendations"
+        return TmdbJsonParser.parseItemList(
+            getCached("$endpoint?language=de-DE&page=$page"),
+            kind
+        )
+    }
+
+    /**
+     * Personalisierte Vorschläge auf Basis zuletzt gesehener/gemerkter Titel (mit Trending-Fallback)
+     * und voller Unterstützung für Endlos-Pagination.
+     */
+    suspend fun personalizedRecommendations(
+        seeds: List<Pair<MediaKind, Int>>,
+        page: Int = 1
+    ): List<TmdbItem> = coroutineScope {
+        val uniqueSeeds = seeds.distinct().filter { it.second > 0 }.take(3)
+        val seedKeys = uniqueSeeds.mapTo(HashSet()) { "${it.first.routeValue}:${it.second}" }
+        val recLists = uniqueSeeds.map { (kind, id) ->
+            async { runCatching { recommendations(kind, id, page) }.getOrDefault(emptyList()) }
+        }
+        val trendingJob = async { runCatching { trendingAll(page) }.getOrDefault(emptyList()) }
+
+        val combined = mutableListOf<TmdbItem>()
+        val perSeed = recLists.map { it.await() }
+        val maxLen = perSeed.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            perSeed.forEach { list ->
+                list.getOrNull(i)?.let { item ->
+                    if (item.stableKey !in seedKeys) combined.add(item)
+                }
+            }
+        }
+        if (combined.size < 12) {
+            trendingJob.await().forEach { item ->
+                if (item.stableKey !in seedKeys) combined.add(item)
+            }
+        }
+        combined.distinctBy { it.stableKey }
+    }
 
     suspend fun popularMovies(page: Int = 1): List<TmdbItem> =
         TmdbJsonParser.parseItemList(getCached("movie/popular?language=de-DE&region=DE&page=$page"), MediaKind.MOVIE)

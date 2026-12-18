@@ -90,6 +90,7 @@ internal fun ArcticIcon(
 
 internal fun HomeSectionId.tvLabel(): String = when (this) {
     HomeSectionId.CONTINUE_WATCHING -> "Weiterschauen"
+    HomeSectionId.RECOMMENDATIONS -> "Vorschläge"
     HomeSectionId.POPULAR_MOVIES -> "Beliebte Filme"
     HomeSectionId.NEW_MOVIES -> "Neu im Kino"
     HomeSectionId.POPULAR_SERIES -> "Beliebte Serien"

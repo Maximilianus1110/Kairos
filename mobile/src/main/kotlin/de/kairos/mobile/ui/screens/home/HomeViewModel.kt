@@ -37,7 +37,10 @@ data class HomeRail(
     val items: List<TmdbItem>,
     val filterKind: MediaKind? = null,
     val genreId: Int? = null,
-    val sectionId: HomeSectionId? = null
+    val sectionId: HomeSectionId? = null,
+    val page: Int = 1,
+    val hasMore: Boolean = true,
+    val isLoadingMore: Boolean = false
 )
 
 data class HomeUiState(
@@ -55,8 +58,8 @@ data class HomeUiState(
 )
 
 /**
- * ViewModel für den Start-Tab: lädt TMDB-Reihen je Filterchip, respektiert die benutzerdefinierte
- * Kategorie-Reihenfolge & Sichtbarkeit und kombiniert sie mit Weiterschauen/Merkliste.
+ * ViewModel für den Start-Tab: lädt TMDB-Reihen je Filterchip inkl. personalisierter „Vorschläge“,
+ * respektiert benutzerdefinierte Kategorie-Reihenfolge & Sichtbarkeit und unterstützt Endlos-Nachladen je Reihe.
  */
 class HomeViewModel(
     private val container: KairosAppContainer
@@ -66,11 +69,33 @@ class HomeViewModel(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private val sectionRailCache = mutableMapOf<HomeSectionId, HomeRail>()
+    private val loadingMoreRailIds = mutableSetOf<String>()
 
     init {
         observeLibrary()
         observeSectionPrefs()
         loadFilter(HomeFilter.FOR_YOU)
+    }
+
+    private fun recommendationSeeds(): List<Pair<MediaKind, Int>> {
+        val lib = container.sync.library.value
+        val fromProgress = lib.progress
+            .sortedByDescending { it.updatedAtMs }
+            .mapNotNull { entry ->
+                val isSeries = entry.item.mediaType == "series" || entry.item.mediaType == "episode"
+                val tmdbId = if (isSeries) {
+                    entry.item.canonical?.showTmdb ?: entry.item.canonical?.tmdb
+                } else {
+                    entry.item.canonical?.tmdb
+                }
+                tmdbId?.takeIf { it > 0 }?.let { (if (isSeries) MediaKind.SERIES else MediaKind.MOVIE) to it }
+            }
+        val fromWatchlist = lib.watchlist.mapNotNull { item ->
+            val isSeries = item.mediaType == "series" || item.mediaType == "episode"
+            val tmdbId = if (isSeries) item.canonical?.showTmdb ?: item.canonical?.tmdb else item.canonical?.tmdb
+            tmdbId?.takeIf { it > 0 }?.let { (if (isSeries) MediaKind.SERIES else MediaKind.MOVIE) to it }
+        }
+        return (fromProgress + fromWatchlist).distinct().take(3)
     }
 
     private fun observeLibrary() {
@@ -129,6 +154,7 @@ class HomeViewModel(
     fun refresh() {
         container.tmdb.clearCache()
         sectionRailCache.clear()
+        loadingMoreRailIds.clear()
         loadFilter(_uiState.value.activeFilter)
     }
 
@@ -148,6 +174,41 @@ class HomeViewModel(
         container.preferences.resetHomeSections()
     }
 
+    fun loadMoreForRail(railId: String) {
+        val target = _uiState.value.rails.firstOrNull { it.id == railId } ?: return
+        if (!target.hasMore || target.isLoadingMore || railId in loadingMoreRailIds) return
+        val nextPage = target.page + 1
+        if (nextPage > MAX_PAGES) return
+
+        loadingMoreRailIds.add(railId)
+        updateRailState(railId) { it.copy(isLoadingMore = true) }
+
+        viewModelScope.launch {
+            try {
+                val moreItems = fetchRailPage(target, nextPage)
+                val existingKeys = target.items.mapTo(HashSet()) { it.stableKey }
+                val fresh = moreItems.filter { it.stableKey !in existingKeys }
+                updateRailState(railId) { rail ->
+                    val merged = (rail.items + fresh).distinctBy { it.stableKey }
+                    val updated = rail.copy(
+                        items = merged,
+                        page = nextPage,
+                        hasMore = fresh.isNotEmpty() && nextPage < MAX_PAGES,
+                        isLoadingMore = false
+                    )
+                    rail.sectionId?.let { sectionRailCache[it] = updated }
+                    updated
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                updateRailState(railId) { it.copy(isLoadingMore = false) }
+            } finally {
+                loadingMoreRailIds.remove(railId)
+            }
+        }
+    }
+
     fun formatHeroMetadata(item: TmdbItem): String = buildList {
         if (item.year.isNotBlank()) add(item.year)
         val genres = TmdbGenres.namesFor(item.genreIds).take(2)
@@ -156,6 +217,16 @@ class HomeViewModel(
             add(String.format(java.util.Locale.GERMAN, "★ %.1f", item.voteAverage))
         }
     }.joinToString(" · ")
+
+    private fun updateRailState(railId: String, transform: (HomeRail) -> HomeRail) {
+        _uiState.update { state ->
+            state.copy(
+                rails = state.rails.map { rail ->
+                    if (rail.id == railId) transform(rail) else rail
+                }
+            )
+        }
+    }
 
     private fun syncForYouSections(order: List<HomeSectionId>, hidden: Set<HomeSectionId>) {
         viewModelScope.launch {
@@ -181,25 +252,66 @@ class HomeViewModel(
         }
     }
 
-    private suspend fun loadSectionRail(section: HomeSectionId): HomeRail = when (section) {
-        HomeSectionId.CONTINUE_WATCHING -> HomeRail("continue", section.labelRes(), emptyList(), sectionId = section)
-        HomeSectionId.POPULAR_MOVIES -> HomeRail("popular", section.labelRes(), container.tmdb.popularMovies(), MediaKind.MOVIE, sectionId = section)
-        HomeSectionId.NEW_MOVIES -> HomeRail("new", section.labelRes(), container.tmdb.nowPlayingMovies(), MediaKind.MOVIE, sectionId = section)
-        HomeSectionId.POPULAR_SERIES -> HomeRail("series", section.labelRes(), container.tmdb.popularSeries(), MediaKind.SERIES, sectionId = section)
-        HomeSectionId.TOP_RATED_MOVIES -> HomeRail("top_movies", section.labelRes(), container.tmdb.topRatedMovies(), MediaKind.MOVIE, sectionId = section)
-        HomeSectionId.TOP_RATED_SERIES -> HomeRail("top_series", section.labelRes(), container.tmdb.topRatedSeries(), MediaKind.SERIES, sectionId = section)
-        HomeSectionId.ANIME -> HomeRail("anime", section.labelRes(), container.tmdb.animeCatalog(), MediaKind.SERIES, genreId = 16, sectionId = section)
-        HomeSectionId.DOCS -> HomeRail("docs", section.labelRes(), container.tmdb.documentariesCatalog(), genreId = 99, sectionId = section)
-        HomeSectionId.ACTION -> HomeRail("action", section.labelRes(), container.tmdb.moviesByGenre(28), MediaKind.MOVIE, genreId = 28, sectionId = section)
-        HomeSectionId.SCIFI -> HomeRail("scifi", section.labelRes(), container.tmdb.moviesByGenre(878), MediaKind.MOVIE, genreId = 878, sectionId = section)
-        HomeSectionId.COMEDY -> HomeRail("comedy", section.labelRes(), container.tmdb.moviesByGenre(35), MediaKind.MOVIE, genreId = 35, sectionId = section)
-        HomeSectionId.THRILLER -> HomeRail("thriller", section.labelRes(), container.tmdb.moviesByGenre(53), MediaKind.MOVIE, genreId = 53, sectionId = section)
-        HomeSectionId.HORROR -> HomeRail("horror", section.labelRes(), container.tmdb.moviesByGenre(27), MediaKind.MOVIE, genreId = 27, sectionId = section)
-        HomeSectionId.DRAMA -> HomeRail("drama", section.labelRes(), container.tmdb.moviesByGenre(18), MediaKind.MOVIE, genreId = 18, sectionId = section)
-        HomeSectionId.FAMILY -> HomeRail("family", section.labelRes(), container.tmdb.moviesByGenre(10751), MediaKind.MOVIE, genreId = 10751, sectionId = section)
+    private suspend fun fetchSectionPage(section: HomeSectionId, page: Int): List<TmdbItem> = when (section) {
+        HomeSectionId.CONTINUE_WATCHING -> emptyList()
+        HomeSectionId.RECOMMENDATIONS -> container.tmdb.personalizedRecommendations(recommendationSeeds(), page)
+        HomeSectionId.POPULAR_MOVIES -> container.tmdb.popularMovies(page)
+        HomeSectionId.NEW_MOVIES -> container.tmdb.nowPlayingMovies(page)
+        HomeSectionId.POPULAR_SERIES -> container.tmdb.popularSeries(page)
+        HomeSectionId.TOP_RATED_MOVIES -> container.tmdb.topRatedMovies(page)
+        HomeSectionId.TOP_RATED_SERIES -> container.tmdb.topRatedSeries(page)
+        HomeSectionId.ANIME -> container.tmdb.animeCatalog(page)
+        HomeSectionId.DOCS -> container.tmdb.documentariesCatalog(page)
+        HomeSectionId.ACTION -> container.tmdb.moviesByGenre(28, page)
+        HomeSectionId.SCIFI -> container.tmdb.moviesByGenre(878, page)
+        HomeSectionId.COMEDY -> container.tmdb.moviesByGenre(35, page)
+        HomeSectionId.THRILLER -> container.tmdb.moviesByGenre(53, page)
+        HomeSectionId.HORROR -> container.tmdb.moviesByGenre(27, page)
+        HomeSectionId.DRAMA -> container.tmdb.moviesByGenre(18, page)
+        HomeSectionId.FAMILY -> container.tmdb.moviesByGenre(10751, page)
+    }
+
+    private suspend fun fetchRailPage(rail: HomeRail, page: Int): List<TmdbItem> {
+        rail.sectionId?.let { return fetchSectionPage(it, page) }
+        return when (rail.id) {
+            "m_pop" -> container.tmdb.popularMovies(page)
+            "m_new" -> container.tmdb.nowPlayingMovies(page)
+            "m_top" -> container.tmdb.topRatedMovies(page)
+            "m_act" -> container.tmdb.moviesByGenre(28, page)
+            "m_sci" -> container.tmdb.moviesByGenre(878, page)
+            "s_pop" -> container.tmdb.popularSeries(page)
+            "s_new" -> container.tmdb.onTheAirSeries(page)
+            "s_top" -> container.tmdb.topRatedSeries(page)
+            "a_pop" -> container.tmdb.animeCatalog(page)
+            "d_pop" -> container.tmdb.documentariesCatalog(page)
+            else -> emptyList()
+        }
+    }
+
+    private suspend fun loadSectionRail(section: HomeSectionId): HomeRail {
+        val items = fetchSectionPage(section, page = 1)
+        return when (section) {
+            HomeSectionId.CONTINUE_WATCHING -> HomeRail("continue", section.labelRes(), emptyList(), sectionId = section, hasMore = false)
+            HomeSectionId.RECOMMENDATIONS -> HomeRail("recommendations", section.labelRes(), items, sectionId = section)
+            HomeSectionId.POPULAR_MOVIES -> HomeRail("popular", section.labelRes(), items, MediaKind.MOVIE, sectionId = section)
+            HomeSectionId.NEW_MOVIES -> HomeRail("new", section.labelRes(), items, MediaKind.MOVIE, sectionId = section)
+            HomeSectionId.POPULAR_SERIES -> HomeRail("series", section.labelRes(), items, MediaKind.SERIES, sectionId = section)
+            HomeSectionId.TOP_RATED_MOVIES -> HomeRail("top_movies", section.labelRes(), items, MediaKind.MOVIE, sectionId = section)
+            HomeSectionId.TOP_RATED_SERIES -> HomeRail("top_series", section.labelRes(), items, MediaKind.SERIES, sectionId = section)
+            HomeSectionId.ANIME -> HomeRail("anime", section.labelRes(), items, MediaKind.SERIES, genreId = 16, sectionId = section)
+            HomeSectionId.DOCS -> HomeRail("docs", section.labelRes(), items, genreId = 99, sectionId = section)
+            HomeSectionId.ACTION -> HomeRail("action", section.labelRes(), items, MediaKind.MOVIE, genreId = 28, sectionId = section)
+            HomeSectionId.SCIFI -> HomeRail("scifi", section.labelRes(), items, MediaKind.MOVIE, genreId = 878, sectionId = section)
+            HomeSectionId.COMEDY -> HomeRail("comedy", section.labelRes(), items, MediaKind.MOVIE, genreId = 35, sectionId = section)
+            HomeSectionId.THRILLER -> HomeRail("thriller", section.labelRes(), items, MediaKind.MOVIE, genreId = 53, sectionId = section)
+            HomeSectionId.HORROR -> HomeRail("horror", section.labelRes(), items, MediaKind.MOVIE, genreId = 27, sectionId = section)
+            HomeSectionId.DRAMA -> HomeRail("drama", section.labelRes(), items, MediaKind.MOVIE, genreId = 18, sectionId = section)
+            HomeSectionId.FAMILY -> HomeRail("family", section.labelRes(), items, MediaKind.MOVIE, genreId = 10751, sectionId = section)
+        }
     }
 
     private fun loadFilter(filter: HomeFilter) {
+        loadingMoreRailIds.clear()
         _uiState.update {
             it.copy(activeFilter = filter, isLoading = true, errorMessage = null, unauthorized = false)
         }
@@ -260,21 +372,17 @@ class HomeViewModel(
 
                         HomeFilter.ANIME -> {
                             val page1 = async { container.tmdb.animeCatalog(1) }
-                            val page2 = async { container.tmdb.animeCatalog(2) }
                             val all1 = page1.await()
                             all1.take(6) to listOf(
-                                HomeRail("a_pop", R.string.home_section_anime, all1, MediaKind.SERIES, genreId = 16),
-                                HomeRail("a_more", R.string.home_section_popular, page2.await(), MediaKind.SERIES, genreId = 16)
+                                HomeRail("a_pop", R.string.home_section_anime, all1, MediaKind.SERIES, genreId = 16)
                             ).filter { it.items.isNotEmpty() }
                         }
 
                         HomeFilter.DOCS -> {
                             val page1 = async { container.tmdb.documentariesCatalog(1) }
-                            val page2 = async { container.tmdb.documentariesCatalog(2) }
                             val all1 = page1.await()
                             all1.take(6) to listOf(
-                                HomeRail("d_pop", R.string.home_section_docs, all1, genreId = 99),
-                                HomeRail("d_more", R.string.home_section_popular, page2.await(), genreId = 99)
+                                HomeRail("d_pop", R.string.home_section_docs, all1, genreId = 99)
                             ).filter { it.items.isNotEmpty() }
                         }
                     }
@@ -307,5 +415,9 @@ class HomeViewModel(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_PAGES = 25
     }
 }

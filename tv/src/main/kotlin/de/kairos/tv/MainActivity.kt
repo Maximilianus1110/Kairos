@@ -64,6 +64,7 @@ private data class TvSourcePickerState(
 )
 
 private data class CatalogBuckets(
+    val recommendations: List<TmdbItem> = emptyList(),
     val popularMovies: List<TmdbItem> = emptyList(),
     val nowPlayingMovies: List<TmdbItem> = emptyList(),
     val topRatedMovies: List<TmdbItem> = emptyList(),
@@ -315,12 +316,123 @@ private fun MainActivity.TvExperience(
         )
     }
 
+    val bucketPages = remember { mutableMapOf<String, Int>() }
+    val loadingBuckets = remember { mutableSetOf<String>() }
+    val exhaustedBuckets = remember { mutableSetOf<String>() }
+
+    fun recommendationSeeds(): List<Pair<MediaKind, Int>> {
+        val lib = sync.library.value
+        val fromProgress = lib.progress
+            .sortedByDescending { it.updatedAtMs }
+            .mapNotNull { entry ->
+                val isSeries = entry.item.mediaType == "series" || entry.item.mediaType == "episode"
+                val id = if (isSeries) entry.item.canonical?.showTmdb ?: entry.item.canonical?.tmdb else entry.item.canonical?.tmdb
+                id?.takeIf { it > 0 }?.let { (if (isSeries) MediaKind.SERIES else MediaKind.MOVIE) to it }
+            }
+        val fromWatchlist = lib.watchlist.mapNotNull { item ->
+            val isSeries = item.mediaType == "series" || item.mediaType == "episode"
+            val id = if (isSeries) item.canonical?.showTmdb ?: item.canonical?.tmdb else item.canonical?.tmdb
+            id?.takeIf { it > 0 }?.let { (if (isSeries) MediaKind.SERIES else MediaKind.MOVIE) to it }
+        }
+        return (fromProgress + fromWatchlist).distinct().take(3)
+    }
+
+    fun loadMoreForShelf(shelfId: String) {
+        val bucketKey = when (shelfId) {
+            HomeSectionId.RECOMMENDATIONS.name -> "recommendations"
+            HomeSectionId.POPULAR_MOVIES.name, "mov_pop" -> "popularMovies"
+            HomeSectionId.NEW_MOVIES.name, "mov_new" -> "nowPlayingMovies"
+            HomeSectionId.TOP_RATED_MOVIES.name, "mov_top" -> "topRatedMovies"
+            HomeSectionId.POPULAR_SERIES.name, "ser_pop" -> "popularSeries"
+            "ser_air" -> "onTheAirSeries"
+            HomeSectionId.TOP_RATED_SERIES.name, "ser_top" -> "topRatedSeries"
+            HomeSectionId.ANIME.name, "ser_anime" -> "anime"
+            HomeSectionId.DOCS.name, "ser_docs" -> "docs"
+            "mov_action", HomeSectionId.ACTION.name -> "genre:28"
+            "mov_scifi", HomeSectionId.SCIFI.name -> "genre:878"
+            HomeSectionId.COMEDY.name -> "genre:35"
+            HomeSectionId.THRILLER.name -> "genre:53"
+            HomeSectionId.HORROR.name -> "genre:27"
+            HomeSectionId.DRAMA.name -> "genre:18"
+            HomeSectionId.FAMILY.name -> "genre:10751"
+            "search_mov", "search_ser" -> if (searchQuery.isNotBlank()) "search:$searchQuery" else return
+            else -> return
+        }
+        if (bucketKey in loadingBuckets || bucketKey in exhaustedBuckets) return
+        val nextPage = (bucketPages[bucketKey] ?: 1) + 1
+        if (nextPage > 25) {
+            exhaustedBuckets.add(bucketKey)
+            return
+        }
+        loadingBuckets.add(bucketKey)
+        scope.launch {
+            try {
+                val more: List<TmdbItem> = when {
+                    bucketKey == "recommendations" -> tmdb.personalizedRecommendations(recommendationSeeds(), nextPage)
+                    bucketKey == "popularMovies" -> tmdb.popularMovies(nextPage)
+                    bucketKey == "nowPlayingMovies" -> tmdb.nowPlayingMovies(nextPage)
+                    bucketKey == "topRatedMovies" -> tmdb.topRatedMovies(nextPage)
+                    bucketKey == "popularSeries" -> tmdb.popularSeries(nextPage)
+                    bucketKey == "onTheAirSeries" -> tmdb.onTheAirSeries(nextPage)
+                    bucketKey == "topRatedSeries" -> tmdb.topRatedSeries(nextPage)
+                    bucketKey == "anime" -> tmdb.animeCatalog(nextPage)
+                    bucketKey == "docs" -> tmdb.documentariesCatalog(nextPage)
+                    bucketKey.startsWith("genre:") -> {
+                        val gid = bucketKey.removePrefix("genre:").toIntOrNull() ?: return@launch
+                        tmdb.moviesByGenre(gid, nextPage)
+                    }
+                    bucketKey.startsWith("search:") -> {
+                        val q = bucketKey.removePrefix("search:")
+                        if (q != searchQuery) return@launch
+                        tmdb.search(q, page = nextPage)
+                    }
+                    else -> emptyList()
+                }
+                if (more.isEmpty()) {
+                    exhaustedBuckets.add(bucketKey)
+                } else {
+                    bucketPages[bucketKey] = nextPage
+                    when {
+                        bucketKey == "recommendations" -> catalog = catalog.copy(recommendations = (catalog.recommendations + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "popularMovies" -> catalog = catalog.copy(popularMovies = (catalog.popularMovies + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "nowPlayingMovies" -> catalog = catalog.copy(nowPlayingMovies = (catalog.nowPlayingMovies + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "topRatedMovies" -> catalog = catalog.copy(topRatedMovies = (catalog.topRatedMovies + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "popularSeries" -> catalog = catalog.copy(popularSeries = (catalog.popularSeries + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "onTheAirSeries" -> catalog = catalog.copy(onTheAirSeries = (catalog.onTheAirSeries + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "topRatedSeries" -> catalog = catalog.copy(topRatedSeries = (catalog.topRatedSeries + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "anime" -> catalog = catalog.copy(anime = (catalog.anime + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey == "docs" -> catalog = catalog.copy(docs = (catalog.docs + more).distinctBy(TmdbItem::stableKey))
+                        bucketKey.startsWith("genre:") -> {
+                            val gid = bucketKey.removePrefix("genre:").toIntOrNull()
+                            if (gid != null) {
+                                val merged = (genreBuckets[gid].orEmpty() + more).distinctBy(TmdbItem::stableKey)
+                                genreBuckets = genreBuckets + (gid to merged)
+                            }
+                        }
+                        bucketKey.startsWith("search:") && bucketKey.removePrefix("search:") == searchQuery -> {
+                            searchResults = (searchResults + more).distinctBy(TmdbItem::stableKey)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Bei temporärem Fehler bleibt weiterer Scroll-Versuch möglich
+            } finally {
+                loadingBuckets.remove(bucketKey)
+            }
+        }
+    }
+
     // 1. Haupt-TMDB-Katalog laden
     LaunchedEffect(catalogVersion) {
         catalogLoading = true
         catalogError = ""
+        bucketPages.clear()
+        exhaustedBuckets.clear()
         try {
             supervisorScope {
+                val recs = async { runCatching { tmdb.personalizedRecommendations(recommendationSeeds()) }.getOrDefault(emptyList()) }
                 val popMovies = async { runCatching { tmdb.popularMovies() }.getOrDefault(emptyList()) }
                 val newMovies = async { runCatching { tmdb.nowPlayingMovies() }.getOrDefault(emptyList()) }
                 val topMovies = async { runCatching { tmdb.topRatedMovies() }.getOrDefault(emptyList()) }
@@ -331,6 +443,7 @@ private fun MainActivity.TvExperience(
                 val docs = async { runCatching { tmdb.documentariesCatalog() }.getOrDefault(emptyList()) }
 
                 val loaded = CatalogBuckets(
+                    recommendations = recs.await(),
                     popularMovies = popMovies.await(),
                     nowPlayingMovies = newMovies.await(),
                     topRatedMovies = topMovies.await(),
@@ -381,6 +494,8 @@ private fun MainActivity.TvExperience(
             searchResults = emptyList()
             return@LaunchedEffect
         }
+        bucketPages.remove("search:$searchQuery")
+        exhaustedBuckets.remove("search:$searchQuery")
         searchLoading = true
         try {
             searchResults = runCatching { tmdb.search(searchQuery) }.getOrDefault(emptyList())
@@ -525,6 +640,7 @@ private fun MainActivity.TvExperience(
         return when (id) {
             HomeSectionId.CONTINUE_WATCHING ->
                 if (continueWatchingCards.isNotEmpty()) TvShelf(id.name, title, continueWatchingCards, wide = true) else null
+            HomeSectionId.RECOMMENDATIONS -> TvShelf(id.name, title, decorateItems(catalog.recommendations))
             HomeSectionId.POPULAR_MOVIES -> TvShelf(id.name, title, decorateItems(catalog.popularMovies))
             HomeSectionId.NEW_MOVIES -> TvShelf(id.name, title, decorateItems(catalog.nowPlayingMovies))
             HomeSectionId.POPULAR_SERIES -> TvShelf(id.name, title, decorateItems(catalog.popularSeries))
@@ -625,6 +741,7 @@ private fun MainActivity.TvExperience(
                 resolveJob?.cancel()
                 detailStack = listOf(card)
             },
+            onLoadMoreShelf = ::loadMoreForShelf,
             settings = { modifier ->
                 TvPreferences(
                     modifier = modifier,

@@ -218,7 +218,8 @@ fun HomeScreen(
                                                 rail = rail,
                                                 progressByKey = state.progressByKey,
                                                 onOpenDetails = onOpenDetails,
-                                                onOpenDiscoverFilter = onOpenDiscoverFilter
+                                                onOpenDiscoverFilter = onOpenDiscoverFilter,
+                                                onLoadMore = { viewModel.loadMoreForRail(rail.id) }
                                             )
                                         }
                                     }
@@ -241,7 +242,8 @@ fun HomeScreen(
                                     rail = rail,
                                     progressByKey = state.progressByKey,
                                     onOpenDetails = onOpenDetails,
-                                    onOpenDiscoverFilter = onOpenDiscoverFilter
+                                    onOpenDiscoverFilter = onOpenDiscoverFilter,
+                                    onLoadMore = { viewModel.loadMoreForRail(rail.id) }
                                 )
                             }
                         }
@@ -272,11 +274,14 @@ private fun HomePosterRail(
     rail: HomeRail,
     progressByKey: Map<String, Float>,
     onOpenDetails: (MediaKind, Int) -> Unit,
-    onOpenDiscoverFilter: (MediaKind?, Int?) -> Unit
+    onOpenDiscoverFilter: (MediaKind?, Int?) -> Unit,
+    onLoadMore: () -> Unit
 ) {
     ContentRail(
         title = stringResource(rail.titleRes),
-        onMoreClick = { onOpenDiscoverFilter(rail.filterKind, rail.genreId) }
+        onMoreClick = { onOpenDiscoverFilter(rail.filterKind, rail.genreId) },
+        isLoadingMore = rail.isLoadingMore,
+        onLoadMore = if (rail.hasMore) onLoadMore else null
     ) {
         items(rail.items, key = { "${rail.id}_${it.stableKey}" }) { item ->
             PosterCard(
