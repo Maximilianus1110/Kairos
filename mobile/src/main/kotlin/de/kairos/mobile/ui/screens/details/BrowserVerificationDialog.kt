@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,12 +63,14 @@ fun BrowserVerificationDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = KairosSpacing.Sm, vertical = KairosSpacing.Lg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = KairosSpacing.Sm, vertical = KairosSpacing.Sm)
                 .clip(KairosShapes.Card)
                 .background(KairosColors.SurfaceElevated)
                 .border(1.dp, KairosColors.Border, KairosShapes.Card)

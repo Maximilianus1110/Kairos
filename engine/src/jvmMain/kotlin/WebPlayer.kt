@@ -174,14 +174,41 @@ internal fun detectStreamGate(
         "nur für registrierte" in lowerBody || "nur fuer registrierte" in lowerBody ||
         "please log in" in lowerBody || "sign in to continue" in lowerBody
 
-    val hasCaptcha = "g-recaptcha" in lowerBody || "recaptcha/api.js" in lowerBody ||
+    // Echte Anti-Bot-/Challenge-Seiten (Cloudflare, DDoS-Guard, Turnstile)
+    val hasStrongBotChallenge = "/.well-known/ddos-guard/js-challenge/" in lowerBody ||
+        "<title>ddos-guard</title>" in lowerBody ||
+        "checking your browser before accessing" in lowerBody ||
+        "/cdn-cgi/challenge-platform" in lowerBody ||
+        "attention required! | cloudflare" in lowerBody ||
+        "<title>just a moment...</title>" in lowerBody ||
+        "cf-turnstile" in lowerBody ||
+        "challenges.cloudflare.com" in lowerBody ||
+        "verify you are human" in lowerBody ||
+        "sicherheitsprüfung" in lowerBody ||
+        "kein roboter" in lowerBody ||
+        (statusCode in setOf(403, 429, 503) && ("ddos-guard" in lowerBody || "just a moment..." in lowerBody))
+
+    // Wenn eine HTTP-200-Seite bereits einen entsperrten Video-Player enthält (z. B. DoodStream/Playmogo),
+    // darf ein verstecktes reCAPTCHA im Report-/Footer-Formular keinen Fehlalarm auslösen.
+    val isUnlockedPlayerPage = statusCode == 200 && !hasStrongBotChallenge && (
+        "/pass_md5/" in lowerBody ||
+            "jwplayer" in lowerBody ||
+            "video-js" in lowerBody ||
+            "videojs(" in lowerBody ||
+            "<video" in lowerBody ||
+            "plyr" in lowerBody ||
+            "clappr" in lowerBody ||
+            "hls.js" in lowerBody ||
+            "eval(function(p,a,c,k,e," in lowerBody
+        )
+    if (isUnlockedPlayerPage) return null
+
+    val hasCaptchaWidget = "g-recaptcha" in lowerBody || "recaptcha/api.js" in lowerBody ||
         "h-captcha" in lowerBody || "hcaptcha.com" in lowerBody ||
-        "cf-turnstile" in lowerBody || "challenges.cloudflare.com" in lowerBody ||
-        "/cdn-cgi/challenge-platform" in lowerBody || "attention required! | cloudflare" in lowerBody ||
-        "just a moment..." in lowerBody || "ddos-guard" in lowerBody ||
-        "verify you are human" in lowerBody || "sicherheitsprüfung" in lowerBody ||
-        "kein roboter" in lowerBody || "grecaptcha" in lowerBody ||
-        captchaMarkerRegex.containsMatchIn(lowerBody)
+        captchaTitleRegex.containsMatchIn(lowerBody) ||
+        (statusCode in setOf(403, 429, 503) && captchaMarkerRegex.containsMatchIn(lowerBody))
+
+    val hasCaptcha = hasStrongBotChallenge || hasCaptchaWidget
 
     return when {
         // Bei Serienstream/AniWorld erscheint bei "Geschützter Link" oft ein Login-Hinweis + Gast-CAPTCHA:
@@ -193,7 +220,8 @@ internal fun detectStreamGate(
     }
 }
 
-private val captchaMarkerRegex = Regex("""(?:class|id|name)\s*=\s*["'][^"']*captcha[^"']*["']|<title>[^<]*captcha[^<]*</title>""")
+private val captchaTitleRegex = Regex("""<title>[^<]*captcha[^<]*</title>""")
+private val captchaMarkerRegex = Regex("""(?:class|id|name)\s*=\s*["'][^"']*captcha[^"']*["']""")
 
 internal class WebPlayer(
     private val fetch: SiteFetch = ::fetchSite,
@@ -314,9 +342,13 @@ internal class WebPlayer(
         if (redirected != null) return EmbedOutcome(listOf(redirected))
         val firestream = firestreamStream(response.url, embed.label, markup)
         if (firestream != null) return EmbedOutcome(listOf(firestream))
+        val rawScript = markup.select("script:not([src])").joinToString("\n") { it.data() }
+        val unpacked = unpackPacker(rawScript)
+        val script = if (unpacked.isNotBlank()) "$rawScript\n$unpacked" else rawScript
+        val dood = doodstreamStream(response.url, embed.label, script, activeFetch)
+        if (dood != null) return EmbedOutcome(listOf(dood))
         val media = markup.select("video[src], video source[src], video[data-src], video source[data-src]")
             .map { it.attr("src").ifBlank { it.attr("data-src") } }
-        val script = markup.select("script:not([src])").joinToString("\n") { it.data() }
         val discovered = media + sourceFields(script) + encodedSources(script) +
             voeSources(response.url, markup, activeFetch) + streamtapeUrl(script).orEmpty()
         val links = discovered.mapNotNull { item ->
@@ -334,7 +366,7 @@ internal class WebPlayer(
             )
         }
 
-        val nested = markup.select("iframe[allowfullscreen][src], iframe[data-src], #player-embed iframe[src]")
+        val nested = markup.select("iframe[allowfullscreen][src], iframe[data-src], iframe[src*=/e/], #player-embed iframe[src]")
             .map { it.attr("data-src").ifBlank { it.attr("src") } } +
             listOfNotNull(playerRedirect.find(script)?.groupValues?.get(1))
         val frames = nested.mapNotNull { webAddress(response.url, it) }
@@ -371,7 +403,38 @@ internal class WebPlayer(
         )
     }
 
-    // Public player APIs from the Streamix and FireStream ResolveURL adapters (GPLv3).
+    // Public player APIs from the Streamix, FireStream, and DoodStream ResolveURL adapters (GPLv3).
+    private suspend fun doodstreamStream(
+        baseUrl: String,
+        label: String,
+        script: String,
+        activeFetch: SiteFetch
+    ): ResolvedStream? {
+        val passPath = doodPassMd5.find(script)?.groupValues?.get(1) ?: return null
+        val uri = runCatching { URI(baseUrl) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val origin = "https://$host"
+        val passUrl = webAddress(origin, passPath) ?: return null
+        val token = doodToken.find(script)?.groupValues?.get(1)
+            ?: passPath.trimEnd('/').substringAfterLast('/').takeIf(String::isNotBlank)
+            ?: return null
+        val prefix = try {
+            activeFetch(passUrl, "$origin/").body.trim()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        val validPrefix = webAddress(origin, prefix) ?: return null
+        val suffix = buildString(10) {
+            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+            val rng = java.security.SecureRandom()
+            repeat(10) { append(alphabet[rng.nextInt(alphabet.length)]) }
+        }
+        val finalUrl = "$validPrefix$suffix?token=$token&expiry=${System.currentTimeMillis()}"
+        return link(finalUrl, label, "$origin/", mime = "video/mp4")
+    }
+
     private suspend fun streamixStream(url: String, label: String): ResolvedStream? {
         val uri = URI(url)
         val host = uri.host.lowercase()
@@ -445,8 +508,11 @@ internal class WebPlayer(
         return "https:$url&stream=1"
     }
 
-    private fun link(url: String, label: String, referer: String, mime: String? = format(url)) =
-        ResolvedStream(url, label, mime, mapOf("Referer" to referer, "User-Agent" to PLAYER_AGENT))
+    private fun link(url: String, label: String, referer: String, mime: String? = format(url)): ResolvedStream {
+        val refHost = runCatching { URI(referer).host }.getOrNull()
+        val ua = refHost?.let { KairosBrowserCookies.forHost(it)?.userAgent } ?: PLAYER_AGENT
+        return ResolvedStream(url, label, mime, mapOf("Referer" to referer, "User-Agent" to ua))
+    }
 
     private fun isPlaceholder(address: String): Boolean {
         val host = URI(address).host.lowercase()
@@ -467,6 +533,8 @@ internal class WebPlayer(
     }
 
     private companion object {
+        val doodPassMd5 = Regex("""['"](/pass_md5/[^'"\s<>]+)['"]""")
+        val doodToken = Regex("""\?token=([A-Za-z0-9_-]+)""")
         val voePayload = Regex("""\[["']([^"'<>]{20,64000})["']\]""")
         val voeNoise = Regex("""\[(?:'[^\p{L}\p{N}']{2}'[,\]]){1,9}""")
         val voeNoiseEntry = Regex("""'([^']{2})'""")
@@ -489,6 +557,40 @@ internal fun isTrailer(url: String): Boolean {
     return host == "youtu.be" || listOf("youtube.com", "youtube-nocookie.com", "vimeo.com").any {
         host == it || host.endsWith(".$it")
     }
+}
+
+// Standard Dean Edwards P.A.C.K.E.R. JS unpacker (used by Filemoon, Vidmoly, Vidsonic, LuluStream, etc.).
+private val packerPattern = Regex(
+    """eval\(function\(p,a,c,k,e,[dr]\)\{.*?\}\('((?:\\.|[^'\\])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\.|[^'\\])*)'\.split\('\|'\)""",
+    RegexOption.DOT_MATCHES_ALL
+)
+private val packerWord = Regex("""\b\w+\b""")
+private const val BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+internal fun unpackPacker(script: String): String {
+    if ("eval(function(p,a,c,k,e," !in script) return ""
+    return packerPattern.findAll(script).take(4).mapNotNull { match ->
+        val payload = match.groupValues[1].replace("\\'", "'").replace("\\\\", "\\")
+        val radix = match.groupValues[2].toIntOrNull()?.coerceIn(2, 62) ?: return@mapNotNull null
+        val symtab = match.groupValues[4].split('|')
+        if (symtab.isEmpty()) return@mapNotNull null
+        packerWord.replace(payload) { wordMatch ->
+            val word = wordMatch.value
+            val idx = decodePackerBase(word, radix)
+            if (idx in symtab.indices && symtab[idx].isNotEmpty()) symtab[idx] else word
+        }
+    }.joinToString("\n")
+}
+
+private fun decodePackerBase(token: String, radix: Int): Int {
+    if (radix <= 36) return token.toIntOrNull(radix) ?: -1
+    var value = 0
+    for (ch in token) {
+        val digit = BASE62.indexOf(ch)
+        if (digit < 0 || digit >= radix) return -1
+        value = value * radix + digit
+    }
+    return value
 }
 
 // Adapted from the GPLv3 VOE ResolveURL decoder. Only player data already present in the page is read.

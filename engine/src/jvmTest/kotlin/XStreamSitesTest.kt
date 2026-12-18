@@ -259,4 +259,73 @@ class XStreamSitesTest {
         assertEquals("laravel_session=s1; __ddg1_=abc; __ddg2_=xyz", merged)
         KairosBrowserCookies.clear()
     }
+
+    @Test
+    fun resolvesDoodStreamPlaymogoPassMd5AndIgnoresFooterRecaptcha() = runBlocking {
+        val player = WebPlayer(
+            fetch = { address, referer ->
+                when {
+                    address == "https://playmogo.com/e/abc123" -> SiteResponse(
+                        address,
+                        """
+                        <html><body>
+                          <div class="video-js"></div>
+                          <script>
+                            $.get('/pass_md5/12345-hash/tok987', function(data) {
+                              var src = data + makePlay();
+                            });
+                            function makePlay() { return "abcdefghij?token=tok987&expiry=" + Date.now(); }
+                          </script>
+                          <div class="g-recaptcha"></div>
+                        </body></html>
+                        """
+                    )
+                    address == "https://playmogo.com/pass_md5/12345-hash/tok987" -> {
+                        assertEquals("https://playmogo.com/", referer)
+                        SiteResponse(address, "https://cdn.playmogo.invalid/stream/prefix_")
+                    }
+                    else -> error("Unexpected URL: $address")
+                }
+            }
+        )
+
+        val res = player.sourcesDetailed(
+            listOf(Embed("https://playmogo.com/e/abc123", "Doodstream Deutsch", "https://serienstream.to/"))
+        )
+        assertEquals(1, res.streams.size)
+        assertEquals(null, res.blockedBy)
+        val stream = res.streams.single()
+        assertTrue(stream.url.startsWith("https://cdn.playmogo.invalid/stream/prefix_"))
+        assertTrue("?token=tok987&expiry=" in stream.url)
+        assertEquals("video/mp4", stream.mimeType)
+        assertEquals("https://playmogo.com/", stream.headers["Referer"])
+    }
+
+    @Test
+    fun unpacksPackerScriptAndPreventsFalsePositiveCaptchaOnUnlockedPlayers() = runBlocking {
+        val packedHtml = """
+            <html><body>
+              <script>
+                eval(function(p,a,c,k,e,d){return p}('0:"1://2.3.4/5.6"',7,7,'file|https|cdn|example|invalid|master|m3u8'.split('|'),0,{}))
+              </script>
+              <div class="g-recaptcha"></div>
+            </body></html>
+        """.trimIndent()
+        val player = WebPlayer(fetch = { address, _ -> SiteResponse(address, packedHtml) })
+        val res = player.sourcesDetailed(listOf(Embed("https://filemoon.example.invalid/e/xyz", "Filemoon", "https://serienstream.to/")))
+        assertEquals(1, res.streams.size)
+        assertEquals("https://cdn.example.invalid/master.m3u8", res.streams.single().url)
+        assertEquals(null, res.blockedBy)
+
+        // Entsperrter Player mit Footer-reCAPTCHA darf kein CAPTCHA_REQUIRED auslösen.
+        assertEquals(
+            null,
+            detectStreamGate("https://playmogo.com/e/abc", 200, """<div class="video-js"></div><div class="g-recaptcha"></div>""")
+        )
+        // Echte DDoS-Guard HTTP-403-Seite muss weiterhin als CAPTCHA_REQUIRED erkannt werden.
+        assertEquals(
+            StreamGateReason.CAPTCHA_REQUIRED,
+            detectStreamGate("https://serienstream.to/r?t=1", 403, """<html><head><title>DDoS-Guard</title></head></html>""")
+        )
+    }
 }

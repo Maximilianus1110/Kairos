@@ -370,13 +370,19 @@ private fun Document.embedAttributes(selector: String, vararg attrs: String): Li
         val url = attrs.firstNotNullOfOrNull { attr -> webAddress(location(), element.attr(attr)) } ?: return@mapNotNull null
         if (isTrailer(url)) return@mapNotNull null
         val group = element.closest(".currentStreamLinks")
-        val label = listOf(
+        val baseLabel = listOf(
             element.attr("data-provider-name"),
             element.selectFirst("h4")?.text(),
             group?.selectFirst(".hostName")?.text(),
             element.attr("title"),
             URI(url).host
         ).firstNotNullOf { it?.takeIf(String::isNotBlank) }
+        val langLabel = element.attr("data-language-label").trim()
+        val label = if (langLabel.isNotBlank() && langLabel.lowercase() !in baseLabel.lowercase()) {
+            "$baseLabel $langLabel"
+        } else {
+            baseLabel
+        }
         Embed(url, label, location())
     }
 
