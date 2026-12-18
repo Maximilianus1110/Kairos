@@ -66,13 +66,67 @@ internal class HtmlStreamProvider(
         val now = System.nanoTime()
         val cached = lastSearch?.takeIf { it.first == key && (now - it.second.first) / 1_000_000 < 90_000 }
         val items = cached?.second?.second ?: run {
+            val currentFetch = activeFetch()
             val url = site.base + site.searchPath(encode(term))
-            val doc = activeFetch()(url, site.base).document()
-            doc.select(site.cards).mapNotNull { anchor -> parseCard(anchor) }.distinctBy { it.path }
+            val doc = currentFetch(url, site.base).document()
+            val htmlItems = doc.select(site.cards).mapNotNull { anchor -> parseCard(anchor) }
+            val extraItems = if (site.id == "serienstream") {
+                serienstreamExtraSearch(term, htmlItems, currentFetch)
+            } else {
+                emptyList()
+            }
+            (htmlItems + extraItems).distinctBy { it.path }
                 .also { lastSearch = key to (now to it) }
         }
         items.filter { titleContains(it.title, term) }.take(30)
     }
+
+    private suspend fun serienstreamExtraSearch(
+        term: String,
+        existing: List<SiteItem>,
+        currentFetch: SiteFetch
+    ): List<SiteItem> {
+        val extras = mutableListOf<SiteItem>()
+        // 1. Schneller Suggest-Endpunkt (~1 KB JSON) liefert alphabetische Treffer direkt aus dem Katalog
+        runCatching {
+            val suggestRes = currentFetch("${site.base}/api/search/suggest?term=${encode(term)}", site.base)
+            val root = JsonParser.parseString(suggestRes.body) as? com.google.gson.JsonObject
+            root?.objects("shows").orEmpty().forEach { show ->
+                val name = show.string("name").trim()
+                val rawUrl = show.string("url").trim()
+                val path = sitePath(site.base, rawUrl)
+                if (name.isNotBlank() && path != null && site.kind(path, org.jsoup.nodes.Element("a")) == "series") {
+                    extras.add(SiteItem(path, name, "", "series", null))
+                }
+            }
+        }
+        // 2. Direkter Slug-Fallback für kurze/exakte Titel (z. B. "Dark" -> /serie/dark), die auf Seite 1 von /suche fehlen
+        val allSoFar = existing + extras
+        val slug = serienstreamSlug(term)
+        val directPath = "/serie/$slug"
+        if (slug.length >= 2 && allSoFar.none { it.path.equals(directPath, ignoreCase = true) }) {
+            runCatching {
+                val res = currentFetch(site.base + directPath, site.base)
+                val doc = res.document()
+                val resolvedPath = sitePath(doc.location(), doc.location()) ?: directPath
+                if (resolvedPath.trimEnd('/').count { it == '/' } == 2 && resolvedPath.startsWith("/serie/")) {
+                    val heading = doc.selectFirst("h1")?.text()?.trim()
+                        ?.replace(Regex("""\s+stream$""", RegexOption.IGNORE_CASE), "")
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() } ?: term
+                    val art = doc.selectFirst("meta[property=og:image]")?.attr("content")
+                        ?.let { webAddress(doc.location(), it) }
+                    extras.add(SiteItem(resolvedPath, heading, "", "series", art))
+                }
+            }
+        }
+        return extras
+    }
+
+    private fun serienstreamSlug(raw: String): String = raw.lowercase()
+        .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+        .replace(Regex("""[^a-z0-9]+"""), "-")
+        .trim('-')
 
     private fun parseCard(anchor: Element): SiteItem? {
         val path = sitePath(anchor.baseUri(), anchor.attr("href")) ?: return null
@@ -80,8 +134,12 @@ internal class HtmlStreamProvider(
         val card = anchor.closest("article, .card, .movie-card, .movie-short-card, .popular-spotlight-card, .entry")
             ?: anchor
         val title = listOf(
-            anchor.attr("title"), anchor.selectFirst("h2, h3, .title, [class*='card__title']")?.text(),
-            card.selectFirst("h2, h3, .title")?.text(), anchor.selectFirst("img[alt]")?.attr("alt"), anchor.text()
+            anchor.attr("title"),
+            anchor.selectFirst("h2, h3, .title, .show-title, [class*='card__title']")?.text(),
+            card.selectFirst("h2, h3, .title, .show-title, h6")?.text(),
+            anchor.selectFirst("img[alt]")?.attr("alt"),
+            card.selectFirst("img[alt]")?.attr("alt"),
+            anchor.text()
         ).firstOrNull { !it.isNullOrBlank() }?.replace(Regex("""\s+stream$""", RegexOption.IGNORE_CASE), "")
             ?.trim()?.takeIf { it.isNotBlank() } ?: return null
         val artwork = card.selectFirst("img")?.let { image ->
@@ -318,7 +376,8 @@ private val xStreamConfigs = listOf(
             else -> null
         } }, { doc -> doc.embedAttributes("#player iframe[src], .player iframe[src]", "src") }, series = true),
     XStreamSite("serienstream", "Serienstream", "https://serienstream.to", { "/suche?term=$it" },
-        "a.text-decoration-none[href^=/serie/]", { path, _ -> "series".takeIf { path.trimEnd('/').count { it == '/' } == 2 } },
+        "a.show-cover[href^=/serie/], a.text-decoration-none[href^=/serie/]",
+        { path, _ -> "series".takeIf { path.trimEnd('/').count { it == '/' } == 2 } },
         { doc -> doc.embedAttributes(
             "button.link-box[data-play-url], [data-link-target], a.watchEpisode[href*=/redirect/]",
             "data-play-url", "data-link-target", "href"

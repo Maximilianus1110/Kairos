@@ -85,7 +85,8 @@ object KairosProviderAccounts {
                 cookies = jar,
                 allowPostRedirect = true
             )
-        }
+        },
+        getPage: (suspend (String, CookieManager) -> SiteResponse)? = null
     ): Boolean {
         val creds = credentials[providerId]?.takeIf { it.isValid } ?: return false
         val session = sessions.computeIfAbsent(providerId) { ProviderSession() }
@@ -94,7 +95,8 @@ object KairosProviderAccounts {
 
         return session.mutex.withLock {
             if (session.authenticatedFingerprint == fingerprint) return@withLock true
-            val formBody = "${encode(spec.emailField)}=${encode(creds.email)}&${encode(spec.passwordField)}=${encode(creds.password)}"
+            val csrfToken = fetchCsrfToken(spec.loginUrl, session.cookies, getPage)
+            val formBody = buildLoginFormBody(spec, creds, csrfToken)
             val response = postForm(spec.loginUrl, spec.loginUrl, formBody, session.cookies)
             val ok = isLoginSuccessful(response, spec)
             if (ok) {
@@ -115,7 +117,8 @@ object KairosProviderAccounts {
             ?: return Result.failure(IllegalArgumentException("Anbieter unterstützt keinen Account-Login."))
         return runCatching {
             val tempCookies = CookieManager(null, CookiePolicy.ACCEPT_ALL)
-            val formBody = "${encode(spec.emailField)}=${encode(creds.email)}&${encode(spec.passwordField)}=${encode(creds.password)}"
+            val csrfToken = fetchCsrfToken(spec.loginUrl, tempCookies)
+            val formBody = buildLoginFormBody(spec, creds, csrfToken)
             val response = requestSite(
                 url = spec.loginUrl,
                 referer = spec.loginUrl,
@@ -140,6 +143,31 @@ object KairosProviderAccounts {
             sessions[providerId] = session
         }
     }
+
+    private suspend fun fetchCsrfToken(
+        loginUrl: String,
+        jar: CookieManager,
+        getPage: (suspend (String, CookieManager) -> SiteResponse)? = null
+    ): String? = runCatching {
+        val page = if (getPage != null) {
+            getPage(loginUrl, jar)
+        } else {
+            requestSite(url = loginUrl, referer = loginUrl, cookies = jar)
+        }
+        val doc = page.document()
+        doc.selectFirst("input[name=_token]")?.attr("value")?.takeIf(String::isNotBlank)
+            ?: doc.selectFirst("meta[name=csrf-token]")?.attr("content")?.takeIf(String::isNotBlank)
+    }.getOrNull()
+
+    private fun buildLoginFormBody(
+        spec: ProviderLoginSpec,
+        creds: ProviderCredentials,
+        csrfToken: String?
+    ): String = buildList {
+        if (!csrfToken.isNullOrBlank()) add("_token=${encode(csrfToken)}")
+        add("${encode(spec.emailField)}=${encode(creds.email)}")
+        add("${encode(spec.passwordField)}=${encode(creds.password)}")
+    }.joinToString("&")
 
     internal fun isLoginSuccessful(response: SiteResponse, spec: ProviderLoginSpec): Boolean {
         val lowerBody = response.body.lowercase()

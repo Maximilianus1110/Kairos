@@ -139,23 +139,71 @@ class XStreamSitesTest {
     }
 
     @Test
+    fun serienstreamNestedAnchorAndDirectSlugSearchWorks() = runBlocking {
+        val parser: SiteFetch = { address, _ ->
+            when {
+                "/suche?" in address -> SiteResponse(
+                    address,
+                    """
+                    <div class="col-6">
+                      <a href="/serie/dark-matter" class="text-decoration-none">
+                        <div class="card cover-card">
+                          <a href="/serie/dark-matter" class="d-block show-cover">
+                            <picture><img src="/media/dark-matter.jpg" alt="Dark Matter"></picture>
+                          </a>
+                          <div class="card-body">
+                            <h6 class="show-title">Dark Matter</h6>
+                          </div>
+                        </div>
+                      </a>
+                    </div>
+                    """
+                )
+                "/api/search/suggest?" in address -> SiteResponse(
+                    address,
+                    """{"shows":[{"name":"Dark Winds","url":"/serie/dark-winds"}]}"""
+                )
+                address.endsWith("/serie/dark") -> SiteResponse(
+                    address,
+                    """<html><head><meta property="og:image" content="https://serienstream.to/media/dark.jpg"></head><body><h1>Dark</h1></body></html>"""
+                )
+                else -> throw SiteHttpException(404, address, "")
+            }
+        }
+        val provider = xStreamSites(parser, WebPlayer(parser)).first { it.id == "serienstream" }
+        val results = provider.searchSeries("Dark")
+        assertEquals(
+            listOf("/serie/dark-matter", "/serie/dark-winds", "/serie/dark"),
+            results.map { it.id.value }
+        )
+        assertEquals("Dark Matter", results.first().title)
+        assertEquals("Dark", results.last().title)
+    }
+
+    @Test
     fun providerAccountSessionCachesLoginAndResetsOnCredentialChange() = runBlocking {
         KairosProviderAccounts.clearAll()
         var loginCalls = 0
+        var lastBody = ""
         val spec = ProviderLoginSpec("https://serienstream.to/login")
-        val fakePost: suspend (String, String, String, java.net.CookieManager) -> SiteResponse = { _, _, _, _ ->
+        val fakeGet: suspend (String, java.net.CookieManager) -> SiteResponse = { url, _ ->
+            SiteResponse(url, """<form><input type="hidden" name="_token" value="csrf123"></form>""")
+        }
+        val fakePost: suspend (String, String, String, java.net.CookieManager) -> SiteResponse = { _, _, body, _ ->
             loginCalls++
+            lastBody = body
             SiteResponse("https://serienstream.to/", "<html><a href='/logout'>Abmelden</a></html>")
         }
 
         KairosProviderAccounts.setCredentials("serienstream", ProviderCredentials("a@example.com", "pw1"))
-        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost))
-        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost))
+        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost, fakeGet))
+        assertTrue("_token=csrf123" in lastBody)
+        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost, fakeGet))
         assertEquals(1, loginCalls)
 
         // Neue Zugangsdaten erzwingen frischen Login.
         KairosProviderAccounts.setCredentials("serienstream", ProviderCredentials("b@example.com", "pw2"))
-        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost))
+        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost, fakeGet))
         assertEquals(2, loginCalls)
         KairosProviderAccounts.clearAll()
     }
