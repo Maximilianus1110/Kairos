@@ -65,6 +65,11 @@ import de.kairos.mobile.ui.theme.KairosSpacing
 import de.kairos.mobile.ui.theme.KairosTextStyles
 import de.kairos.shared.model.SourceSelectionMode
 import de.kairos.tv.KairosDnsMode
+import de.kairos.tv.checkChannelUpdate
+import de.kairos.tv.editGitHubUpdateToken
+import de.kairos.tv.hasGitHubUpdateToken
+import de.kairos.tv.listUpdateBranches
+import kotlinx.coroutines.launch
 
 /**
  * Profil & Einstellungen gemäß DESIGN.md Abschnitt 7.6:
@@ -432,6 +437,112 @@ fun ProfileScreen(
                     )
                     if (index < state.providers.lastIndex) {
                         GroupDivider()
+                    }
+                }
+            }
+        }
+
+        // Gruppe: App-Updates & Branch-Kanal
+        item(key = "group_updates") {
+            val activity = remember(context) {
+                var c = context
+                while (c is android.content.ContextWrapper) {
+                    if (c is android.app.Activity) break
+                    c = c.baseContext
+                }
+                c as? android.app.Activity
+            }
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var hasGhToken by remember { mutableStateOf(context.hasGitHubUpdateToken()) }
+            var availableBranches by remember { mutableStateOf(listOf("main", "dev")) }
+            var updateBusy by remember { mutableStateOf(false) }
+            var updateMessage by remember { mutableStateOf<String?>(null) }
+
+            androidx.compose.runtime.LaunchedEffect(hasGhToken) {
+                if (hasGhToken) {
+                    availableBranches = context.listUpdateBranches()
+                }
+            }
+
+            SettingsGroup(
+                title = "App-Updates (GitHub Actions)",
+                subtitle = "Branch: ${state.settings.updateBranch} · ${if (hasGhToken) "GitHub-Token hinterlegt" else "GitHub-Token fehlt"}"
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(KairosSpacing.Md),
+                    verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+                    ) {
+                        availableBranches.take(4).forEach { branch ->
+                            val active = state.settings.updateBranch.equals(branch, ignoreCase = true)
+                            val label = when (branch) {
+                                "main" -> "main (Stabil)"
+                                "dev" -> "dev (Vorschau)"
+                                else -> branch
+                            }
+                            KairosSecondaryButton(
+                                text = label,
+                                onClick = {
+                                    viewModel.setUpdateBranch(branch)
+                                    updateMessage = "Update-Kanal auf Branch „$branch“ umgestellt."
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (active) Modifier.border(
+                                            1.5.dp,
+                                            KairosColors.Primary,
+                                            KairosShapes.Button
+                                        ) else Modifier
+                                    )
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)) {
+                        KairosPrimaryButton(
+                            text = if (updateBusy) "Prüfe ${state.settings.updateBranch}…" else "Update suchen",
+                            loading = updateBusy,
+                            enabled = !updateBusy && activity != null,
+                            onClick = {
+                                val host = activity ?: return@KairosPrimaryButton
+                                scope.launch {
+                                    updateBusy = true
+                                    try {
+                                        updateMessage = host.checkChannelUpdate(
+                                            de.kairos.tv.KairosAppTarget.MOBILE,
+                                            state.settings.updateBranch
+                                        )
+                                        hasGhToken = host.hasGitHubUpdateToken()
+                                    } finally {
+                                        updateBusy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        KairosSecondaryButton(
+                            text = "GitHub-Token",
+                            onClick = {
+                                activity?.editGitHubUpdateToken {
+                                    hasGhToken = context.hasGitHubUpdateToken()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    updateMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = KairosTextStyles.Metadata,
+                            color = KairosColors.PrimaryLight
+                        )
                     }
                 }
             }

@@ -57,6 +57,7 @@ class ProfileViewModel(
     fun setNightMode(enabled: Boolean) = container.preferences.setNightMode(enabled)
     fun setSourceSelectionMode(mode: SourceSelectionMode) = container.preferences.setSourceSelectionMode(mode)
     fun setDnsMode(mode: de.kairos.tv.KairosDnsMode) = container.preferences.setDnsMode(mode)
+    fun setUpdateBranch(branch: String) = container.preferences.setUpdateBranch(branch)
     fun toggleProvider(providerId: String, enabled: Boolean) = container.preferences.toggleProvider(providerId, enabled)
 
     fun saveTmdbToken(rawToken: String, onSuccess: () -> Unit = {}) {

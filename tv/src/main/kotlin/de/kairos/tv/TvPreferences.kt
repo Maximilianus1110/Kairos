@@ -476,44 +476,98 @@ internal fun MainActivity.TvPreferences(
 
                     SettingsTab.UPDATES -> {
                         item("upd_card") {
-                            SettingsCard(
-                                "KAIROS TV IN-APP-UPDATER",
-                                "Prüft GitHub-Releases und den dev-apks-Branch von Maximilianus1110/Kairos automatisch auf neuere TV-Versionen inkl. Signaturprüfung."
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    TvGlassPill(
-                                        text = "Installiert: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
-                                        accent = true
-                                    )
-                                    TvGlassPill(
-                                        text = if (hasGhToken) "GitHub-Token hinterlegt" else "GitHub-Token fehlt",
-                                        symbol = if (hasGhToken) TvSymbol.CHECK else TvSymbol.CLOSE,
-                                        symbolColor = if (hasGhToken) tvSuccess else tvWarning
-                                    )
+                            var availableBranches by remember { mutableStateOf(listOf("main", "dev")) }
+                            var loadingBranches by remember { mutableStateOf(false) }
+
+                            LaunchedEffect(hasGhToken) {
+                                if (hasGhToken) {
+                                    availableBranches = listUpdateBranches()
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    TvButton(
-                                        text = if (updateInProgress) "Prüfe GitHub …" else "Nach Updates suchen",
-                                        primary = true,
-                                        symbol = TvSymbol.DOWNLOAD,
-                                        enabled = !updateInProgress
-                                    ) {
-                                        if (!updateInProgress) scope.launch {
-                                            updateInProgress = true
-                                            try {
-                                                notice = checkUpdate()
-                                                hasGhToken = hasUpdateToken()
-                                            } finally {
-                                                updateInProgress = false
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                SettingsCard(
+                                    "UPDATE-KANAL (GIT-BRANCH)",
+                                    "Wähle, von welchem GitHub-Branch Kairos TV automatische Builds aus GitHub Actions bezieht (main = Stabil, dev = Vorschau)."
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        availableBranches.forEach { branch ->
+                                            val label = when (branch) {
+                                                "main" -> "main · Stabil"
+                                                "dev" -> "dev · Vorschau"
+                                                else -> branch
+                                            }
+                                            val active = settings.updateBranch.equals(branch, ignoreCase = true)
+                                            TvButton(
+                                                text = label,
+                                                selected = active,
+                                                symbol = if (active) TvSymbol.CHECK else TvSymbol.SLIDERS
+                                            ) {
+                                                prefs.setUpdateBranch(branch)
+                                                notice = "Update-Kanal auf Branch „$branch“ umgestellt."
+                                            }
+                                        }
+                                        TvButton(
+                                            text = if (loadingBranches) "Lade …" else "Branches laden",
+                                            symbol = TvSymbol.REFRESH,
+                                            enabled = !loadingBranches
+                                        ) {
+                                            scope.launch {
+                                                loadingBranches = true
+                                                try {
+                                                    availableBranches = listUpdateBranches()
+                                                    notice = "Verfügbare Branches: ${availableBranches.joinToString(", ")}"
+                                                } finally {
+                                                    loadingBranches = false
+                                                }
                                             }
                                         }
                                     }
-                                    TvButton("GitHub-Token", symbol = TvSymbol.SHIELD) {
-                                        editUpdateToken {
-                                            hasGhToken = hasUpdateToken()
+                                }
+
+                                SettingsCard(
+                                    "KAIROS TV IN-APP-UPDATER",
+                                    "Lädt signierte Builds direkt aus GitHub Actions für den gewählten Branch „${settings.updateBranch}“ inkl. Signaturprüfung."
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TvGlassPill(
+                                            text = "Installiert: v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})",
+                                            accent = true
+                                        )
+                                        TvGlassPill(
+                                            text = "Branch: ${settings.updateBranch}",
+                                            symbol = TvSymbol.SLIDERS
+                                        )
+                                        TvGlassPill(
+                                            text = if (hasGhToken) "GitHub-Token ok" else "GitHub-Token fehlt",
+                                            symbol = if (hasGhToken) TvSymbol.CHECK else TvSymbol.CLOSE,
+                                            symbolColor = if (hasGhToken) tvSuccess else tvWarning
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TvButton(
+                                            text = if (updateInProgress) "Prüfe ${settings.updateBranch} …" else "Update suchen (${settings.updateBranch})",
+                                            primary = true,
+                                            symbol = TvSymbol.DOWNLOAD,
+                                            enabled = !updateInProgress
+                                        ) {
+                                            if (!updateInProgress) scope.launch {
+                                                updateInProgress = true
+                                                try {
+                                                    notice = checkUpdate(settings.updateBranch)
+                                                    hasGhToken = hasUpdateToken()
+                                                } finally {
+                                                    updateInProgress = false
+                                                }
+                                            }
+                                        }
+                                        TvButton("GitHub-Token", symbol = TvSymbol.SHIELD) {
+                                            editUpdateToken {
+                                                hasGhToken = hasUpdateToken()
+                                            }
                                         }
                                     }
                                 }

@@ -17,6 +17,12 @@ val devTmdbToken: String = (
         ?: ""
 ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
 
+val baseVersionCode = 12
+val baseVersionName = "0.6.0"
+val resolvedVersionCode = (findProperty("KAIROS_VERSION_CODE") as String?)?.toIntOrNull() ?: baseVersionCode
+val resolvedVersionName = (findProperty("KAIROS_VERSION_NAME") as String?)?.takeIf(String::isNotBlank) ?: baseVersionName
+val ciKeystoreFile = System.getenv("KAIROS_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
+
 android {
     namespace = "de.kairos.tv"
     compileSdk = 35
@@ -24,9 +30,19 @@ android {
         applicationId = "de.kairos.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.5.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
         buildConfigField("String", "DEV_TMDB_TOKEN", "\"$devTmdbToken\"")
+    }
+    signingConfigs {
+        if (ciKeystoreFile != null) {
+            create("ciRelease") {
+                storeFile = file(ciKeystoreFile)
+                storePassword = System.getenv("KAIROS_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("KAIROS_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("KAIROS_KEY_PASSWORD") ?: "android"
+            }
+        }
     }
     buildFeatures {
         compose = true
@@ -36,7 +52,11 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (ciKeystoreFile != null) {
+                signingConfigs.getByName("ciRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

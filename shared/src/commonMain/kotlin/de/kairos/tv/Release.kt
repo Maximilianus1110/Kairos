@@ -18,3 +18,14 @@ fun ApkIdentity.isUpgradeOf(installed: ApkIdentity, releaseTag: String): Boolean
         versionCode > installed.versionCode &&
         signers.isNotEmpty() &&
         signers == installed.signers
+
+/**
+ * Verifiziert ein Kanal-Update (z. B. `main` oder `dev`) über Paketname,
+ * exakt übereinstimmenden Ziel-VersionCode, Monotonie und identische Signatur.
+ */
+fun ApkIdentity.isChannelUpgradeOf(installed: ApkIdentity, expectedVersionCode: Long): Boolean =
+    packageName == installed.packageName &&
+        versionCode == expectedVersionCode &&
+        versionCode > installed.versionCode &&
+        signers.isNotEmpty() &&
+        signers == installed.signers

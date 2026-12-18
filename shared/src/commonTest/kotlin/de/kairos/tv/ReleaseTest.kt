@@ -18,4 +18,14 @@ class ReleaseTest {
         assertFalse(next.copy(versionCode = 3).isUpgradeOf(installed, "v0.1.3"))
         assertFalse(next.isUpgradeOf(installed, "v0.1.4"))
     }
+
+    @Test fun channelUpgradeRequiresHigherMatchingCodeAndSigner() {
+        val installed = ApkIdentity("de.kairos.tv", "0.5.0", 11, setOf("kairos"))
+        val devNext = installed.copy(versionName = "0.6.0-dev.14", versionCode = 10014)
+        assertTrue(devNext.isChannelUpgradeOf(installed, 10014))
+        assertFalse(devNext.isChannelUpgradeOf(installed, 10015))
+        assertFalse(devNext.copy(versionCode = 11).isChannelUpgradeOf(installed, 11))
+        assertFalse(devNext.copy(signers = setOf("tampered")).isChannelUpgradeOf(installed, 10014))
+        assertFalse(devNext.copy(packageName = "de.kairos.mobile").isChannelUpgradeOf(installed, 10014))
+    }
 }

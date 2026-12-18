@@ -1,0 +1,214 @@
+name: Build & Publish Kairos APKs
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths-ignore:
+      - "**.md"
+      - "third-party/**"
+  workflow_dispatch:
+    inputs:
+      create_github_release:
+        description: "GitHub Release für main anlegen/aktualisieren"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: build-apks-${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    name: Build & Publish (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare deterministic signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KAIROS_SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kairos-signing.jks"
+            echo "KAIROS_KEYSTORE_FILE=$RUNNER_TEMP/kairos-signing.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::KAIROS_SIGNING_KEYSTORE_B64 nicht gesetzt – Fallback auf Runner-Debug-Keystore."
+          fi
+
+      - name: Compute branch version metadata
+        id: meta
+        run: |
+          BRANCH="${GITHUB_REF_NAME}"
+          CHANNEL="$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g')"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          COMMIT_MSG="$(git log -1 --pretty=%s | tr '\n\r"' ' ' | cut -c1-120)"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          TV_BASE_VERSION="$(grep -E 'val baseVersionName\s*=' tv/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          MOBILE_BASE_VERSION="$(grep -E 'val baseVersionName\s*=' mobile/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          [ -n "$TV_BASE_VERSION" ] || TV_BASE_VERSION="0.5.1"
+          [ -n "$MOBILE_BASE_VERSION" ] || MOBILE_BASE_VERSION="0.1.5"
+
+          # Global monoton steigender CI-VersionCode (10000 + run_number), damit jeder Push als Update erkannt wird
+          CI_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+          if [ "$CHANNEL" = "main" ]; then
+            TV_VERSION_NAME="$TV_BASE_VERSION"
+            MOBILE_VERSION_NAME="$MOBILE_BASE_VERSION"
+          else
+            TV_VERSION_NAME="${TV_BASE_VERSION}-${CHANNEL}.${GITHUB_RUN_NUMBER}"
+            MOBILE_VERSION_NAME="${MOBILE_BASE_VERSION}-${CHANNEL}.${GITHUB_RUN_NUMBER}"
+          fi
+
+          {
+            echo "branch=$BRANCH"
+            echo "channel=$CHANNEL"
+            echo "short_sha=$SHORT_SHA"
+            echo "commit_msg=$COMMIT_MSG"
+            echo "built_at=$BUILT_AT"
+            echo "version_code=$CI_VERSION_CODE"
+            echo "tv_version_name=$TV_VERSION_NAME"
+            echo "mobile_version_name=$MOBILE_VERSION_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Channel=$CHANNEL | Code=$CI_VERSION_CODE | TV=$TV_VERSION_NAME | Mobile=$MOBILE_VERSION_NAME"
+
+      - name: Run unit tests
+        run: ./gradlew :kairos-engine:jvmTest :shared:desktopTest :mobile:testDebugUnitTest --stacktrace
+
+      - name: Build signed Kairos TV & Mobile Release APKs
+        env:
+          KAIROS_KEYSTORE_PASSWORD: ${{ secrets.KAIROS_KEYSTORE_PASSWORD }}
+          KAIROS_KEY_ALIAS: ${{ secrets.KAIROS_KEY_ALIAS }}
+          KAIROS_KEY_PASSWORD: ${{ secrets.KAIROS_KEY_PASSWORD }}
+        run: |
+          ./gradlew :tv:assembleRelease \
+            -PKAIROS_VERSION_CODE=${{ steps.meta.outputs.version_code }} \
+            -PKAIROS_VERSION_NAME=${{ steps.meta.outputs.tv_version_name }} \
+            --stacktrace
+          ./gradlew :mobile:assembleRelease \
+            -PKAIROS_VERSION_CODE=${{ steps.meta.outputs.version_code }} \
+            -PKAIROS_VERSION_NAME=${{ steps.meta.outputs.mobile_version_name }} \
+            --stacktrace
+
+      - name: Publish channel APKs & manifests to dev-apks
+        env:
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          BRANCH: ${{ steps.meta.outputs.branch }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          COMMIT_MSG: ${{ steps.meta.outputs.commit_msg }}
+          BUILT_AT: ${{ steps.meta.outputs.built_at }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TV_VERSION_NAME: ${{ steps.meta.outputs.tv_version_name }}
+          MOBILE_VERSION_NAME: ${{ steps.meta.outputs.mobile_version_name }}
+        run: |
+          TV_APK="$PWD/tv/build/outputs/apk/release/tv-release.apk"
+          MOBILE_APK="$PWD/mobile/build/outputs/apk/release/mobile-release.apk"
+          TV_SIZE="$(stat -c%s "$TV_APK")"
+          MOBILE_SIZE="$(stat -c%s "$MOBILE_APK")"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin dev-apks
+          WORKTREE="$RUNNER_TEMP/dev-apks-worktree"
+          rm -rf "$WORKTREE"
+          git worktree add --detach "$WORKTREE" FETCH_HEAD
+
+          mkdir -p "$WORKTREE/channels/$CHANNEL"
+          cp "$TV_APK" "$WORKTREE/channels/$CHANNEL/Kairos-TV.apk"
+          cp "$MOBILE_APK" "$WORKTREE/channels/$CHANNEL/Kairos-Mobile.apk"
+
+          jq -n \
+            --arg branch "$BRANCH" \
+            --arg channel "$CHANNEL" \
+            --arg app "tv" \
+            --arg versionName "$TV_VERSION_NAME" \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg commitSha "$SHORT_SHA" \
+            --arg commitMessage "$COMMIT_MSG" \
+            --arg builtAt "$BUILT_AT" \
+            --arg apkPath "channels/$CHANNEL/Kairos-TV.apk" \
+            --argjson apkSize "$TV_SIZE" \
+            '{branch:$branch,channel:$channel,app:$app,versionName:$versionName,versionCode:$versionCode,commitSha:$commitSha,commitMessage:$commitMessage,builtAt:$builtAt,apkPath:$apkPath,apkSize:$apkSize}' \
+            > "$WORKTREE/channels/$CHANNEL/tv.json"
+
+          jq -n \
+            --arg branch "$BRANCH" \
+            --arg channel "$CHANNEL" \
+            --arg app "mobile" \
+            --arg versionName "$MOBILE_VERSION_NAME" \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg commitSha "$SHORT_SHA" \
+            --arg commitMessage "$COMMIT_MSG" \
+            --arg builtAt "$BUILT_AT" \
+            --arg apkPath "channels/$CHANNEL/Kairos-Mobile.apk" \
+            --argjson apkSize "$MOBILE_SIZE" \
+            '{branch:$branch,channel:$channel,app:$app,versionName:$versionName,versionCode:$versionCode,commitSha:$commitSha,commitMessage:$commitMessage,builtAt:$builtAt,apkPath:$apkPath,apkSize:$apkSize}' \
+            > "$WORKTREE/channels/$CHANNEL/mobile.json"
+
+          # Für main zusätzlich klassisches Release-Layout (vX.Y.Z/Kairos.apk) für Abwärtskompatibilität aktualisieren
+          if [ "$CHANNEL" = "main" ]; then
+            mkdir -p "$WORKTREE/v$TV_VERSION_NAME"
+            cp "$TV_APK" "$WORKTREE/v$TV_VERSION_NAME/Kairos.apk"
+          fi
+
+          git -C "$WORKTREE" add -A
+          if ! git -C "$WORKTREE" diff --cached --quiet; then
+            git -C "$WORKTREE" commit -m "CI [$CHANNEL]: TV $TV_VERSION_NAME & Mobile $MOBILE_VERSION_NAME ($SHORT_SHA)"
+            for attempt in 1 2 3; do
+              if git -C "$WORKTREE" push origin HEAD:refs/heads/dev-apks; then
+                break
+              fi
+              echo "Push-Konflikt auf dev-apks (Versuch $attempt), rebase …"
+              git -C "$WORKTREE" fetch origin dev-apks
+              git -C "$WORKTREE" rebase FETCH_HEAD
+            done
+          fi
+          git worktree remove --force "$WORKTREE"
+
+      - name: Upload workflow APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kairos-apks-${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.short_sha }}
+          path: |
+            tv/build/outputs/apk/release/tv-release.apk
+            mobile/build/outputs/apk/release/mobile-release.apk
+          retention-days: 14
+
+      - name: Create or update GitHub Release for main
+        if: steps.meta.outputs.channel == 'main' && (github.event_name == 'push' || inputs.create_github_release == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.meta.outputs.tv_version_name }}
+          TV_VERSION_NAME: ${{ steps.meta.outputs.tv_version_name }}
+          MOBILE_VERSION_NAME: ${{ steps.meta.outputs.mobile_version_name }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          COMMIT_MSG: ${{ steps.meta.outputs.commit_msg }}
+        run: |
+          NOTES="Automatischer Release-Build aus \`main\` (\`$SHORT_SHA\`: $COMMIT_MSG).
+
+          - **Kairos TV $TV_VERSION_NAME**: [Kairos-TV.apk herunterladen](https://github.com/${{ github.repository }}/raw/refs/heads/dev-apks/channels/main/Kairos-TV.apk)
+          - **Kairos Mobile $MOBILE_VERSION_NAME**: [Kairos-Mobile.apk herunterladen](https://github.com/${{ github.repository }}/raw/refs/heads/dev-apks/channels/main/Kairos-Mobile.apk)"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Kairos $TV_VERSION_NAME" --notes "$NOTES"
+          else
+            gh release create "$TAG" --target main --title "Kairos $TV_VERSION_NAME" --notes "$NOTES"
+          fi

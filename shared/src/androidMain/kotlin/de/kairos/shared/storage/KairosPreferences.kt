@@ -19,6 +19,7 @@ data class KairosSettingsSnapshot(
     val sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.AUTO_PLAY,
     val dnsMode: KairosDnsMode = KairosDnsMode.CLOUDFLARE,
     val tvUiStyle: TvUiStyle = TvUiStyle.CLASSIC,
+    val updateBranch: String = "main",
     val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DefaultOrder,
     val hiddenHomeSections: Set<HomeSectionId> = HomeSectionId.DefaultHidden,
     val compactLibraryGrid: Boolean = false,
@@ -91,6 +92,12 @@ class KairosPreferences(
 
     fun setTvUiStyle(style: TvUiStyle) {
         prefs.edit().putString(KEY_TV_UI_STYLE, style.name).apply()
+        refresh()
+    }
+
+    fun setUpdateBranch(branch: String) {
+        val cleaned = branch.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "-").ifBlank { "main" }
+        prefs.edit().putString(KEY_UPDATE_BRANCH, cleaned).apply()
         refresh()
     }
 
@@ -171,6 +178,7 @@ class KairosPreferences(
         val tvStyle = prefs.getString(KEY_TV_UI_STYLE, TvUiStyle.CLASSIC.name)
             ?.let { runCatching { TvUiStyle.valueOf(it) }.getOrNull() }
             ?: TvUiStyle.CLASSIC
+        val updateBranch = prefs.getString(KEY_UPDATE_BRANCH, "main")?.trim()?.ifBlank { "main" } ?: "main"
 
         val savedOrder = runCatching {
             val raw = prefs.getString(KEY_HOME_SECTION_ORDER, null) ?: return@runCatching null
@@ -211,6 +219,7 @@ class KairosPreferences(
             sourceSelectionMode = mode,
             dnsMode = dns,
             tvUiStyle = tvStyle,
+            updateBranch = updateBranch,
             homeSectionOrder = fullOrder,
             hiddenHomeSections = hiddenSections,
             compactLibraryGrid = prefs.getBoolean(KEY_COMPACT_GRID, false),
@@ -228,6 +237,7 @@ class KairosPreferences(
         const val KEY_SOURCE_MODE = "source_selection_mode"
         const val KEY_DNS_MODE = "dns_mode"
         const val KEY_TV_UI_STYLE = "tv_ui_style"
+        const val KEY_UPDATE_BRANCH = "update_branch"
         const val KEY_HOME_SECTION_ORDER = "home_section_order"
         const val KEY_HIDDEN_HOME_SECTIONS = "hidden_home_sections"
         const val KEY_COMPACT_GRID = "compact_library_grid"
