@@ -27,6 +27,33 @@ object TmdbJsonParser {
         return root.objects("results").mapNotNull { obj -> parseItem(obj, forcedKind) }
     }
 
+    /**
+     * Wählt das beste transparente PNG-ClearLogo aus TMDB `/images` (bevorzugt DE, dann EN, dann neutral).
+     */
+    fun parseBestLogoUrl(rawJson: String): String? {
+        val root = runCatching { JsonParser.parseString(rawJson).asJsonObject }.getOrNull() ?: return null
+        val logos = root.objects("logos").filter { obj ->
+            val path = obj.str("file_path")
+            path.startsWith("/") && !path.endsWith(".svg", ignoreCase = true)
+        }
+        if (logos.isEmpty()) return null
+
+        fun langRank(obj: JsonObject): Int = when (obj.str("iso_639_1").lowercase()) {
+            "de" -> 0
+            "en" -> 1
+            "" -> 2
+            else -> 3
+        }
+
+        val best = logos.minWithOrNull(
+            compareBy<JsonObject> { langRank(it) }
+                .thenByDescending { (it.doubleVal("aspect_ratio") ?: 0.0) >= 1.2 }
+                .thenByDescending { it.doubleVal("vote_average") ?: 0.0 }
+                .thenByDescending { it.intVal("width") ?: 0 }
+        ) ?: return null
+        return imageUrl(best.str("file_path"), "w500")
+    }
+
     fun parseItem(obj: JsonObject, forcedKind: MediaKind? = null): TmdbItem? {
         val mediaType = obj.str("media_type")
         if (forcedKind == null && mediaType == "person") return null

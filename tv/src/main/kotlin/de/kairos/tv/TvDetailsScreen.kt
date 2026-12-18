@@ -1,5 +1,7 @@
 package de.kairos.tv
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -32,6 +36,7 @@ import java.util.Locale
 internal fun TvDetailsScreen(
     fallbackCard: TvCardItem,
     details: TmdbDetails?,
+    logoUrl: String?,
     loadingDetails: Boolean,
     episodes: List<TmdbEpisode>,
     selectedSeason: Int,
@@ -44,6 +49,7 @@ internal fun TvDetailsScreen(
     onPickMovieSources: (TmdbDetails) -> Unit,
     onPlayEpisode: (TmdbDetails, TmdbEpisode, List<TmdbEpisode>, Boolean) -> Unit,
     onPickEpisodeSources: (TmdbDetails, TmdbEpisode, List<TmdbEpisode>) -> Unit,
+    onWatchTrailer: (TrailerInfo) -> Unit,
     onToggleWatchlist: (LibraryItem) -> Unit,
     onRemoveProgress: (LibraryItem) -> Unit,
     onOpenSimilar: (TmdbItem) -> Unit,
@@ -58,11 +64,11 @@ internal fun TvDetailsScreen(
     val activeYear = details?.year?.takeIf(String::isNotBlank) ?: fallbackCard.year
     val activeOverview = details?.overview?.takeIf(String::isNotBlank) ?: fallbackCard.overview
     val activeRating = (details?.voteAverage ?: fallbackCard.voteAverage).takeIf { it > 0.0 }
+    val primaryTrailer = details?.trailers?.firstOrNull()
 
     val libItem = details?.toLibraryItem() ?: fallbackCard.libraryItem
     val savedInWatchlist = libItem != null && library.contains(libItem)
 
-    // Für Filme: eigener Fortschritt; für Serien: zuletzt begonnene/nächste Episode in dieser Staffel
     val movieProgress = if (activeKind == MediaKind.MOVIE && libItem != null) library.progressFor(libItem) else null
     val hasMovieResume = movieProgress != null && !movieProgress.seen && movieProgress.progressPercent > 0.5
 
@@ -94,81 +100,61 @@ internal fun TvDetailsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 46.dp, end = 46.dp, top = 34.dp, bottom = 42.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            contentPadding = PaddingValues(start = 52.dp, end = 52.dp, top = 36.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Kopfzeile & Metadaten
+            // Cineastische Kopfzeile mit ClearLogo, Glas-Pills und Handlung
             item("header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvTitleOrLogo(
+                        title = activeTitle,
+                        logoUrl = logoUrl,
+                        maxLogoWidth = 400.dp,
+                        maxLogoHeight = 104.dp,
+                        fallbackSize = 46,
+                        maxTitleWidth = 760.dp
+                    )
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(tvPrimary.copy(alpha = 0.22f))
-                                .border(1.dp, tvPrimary.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            TvLabel(
-                                if (activeKind == MediaKind.SERIES) "SERIE" else "FILM",
-                                size = 11,
-                                color = tvPrimaryLight,
-                                weight = FontWeight.Bold
-                            )
-                        }
+                        TvGlassPill(
+                            text = if (activeKind == MediaKind.SERIES) "SERIE" else "FILM",
+                            accent = true,
+                            textColor = tvPrimaryLight
+                        )
                         details?.certification?.takeIf(String::isNotBlank)?.let { cert ->
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(tvPanel)
-                                    .border(1.dp, tvBorder, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                TvLabel(cert, 11, color = tvMuted, weight = FontWeight.Bold)
-                            }
+                            TvGlassPill(text = cert, textColor = tvText)
                         }
                         if (activeRating != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                ArcticIcon(TvSymbol.STAR, color = tvWarning, size = 13)
-                                TvLabel(
-                                    String.format(Locale.GERMAN, "%.1f", activeRating),
-                                    size = 14,
-                                    weight = FontWeight.Bold
-                                )
-                            }
+                            TvGlassPill(
+                                text = String.format(Locale.GERMAN, "%.1f", activeRating),
+                                symbol = TvSymbol.STAR,
+                                symbolColor = tvWarning,
+                                textColor = tvText
+                            )
                         }
-                        val meta = listOfNotNull(
-                            activeYear.takeIf(String::isNotBlank),
-                            PlayerFormatters.formatRuntimeMinutes(details?.runtimeMinutes),
-                            details?.genres?.take(3)?.joinToString(", ")?.takeIf(String::isNotBlank)
-                        ).joinToString("  ·  ")
-                        if (meta.isNotBlank()) {
-                            TvLabel(meta, 15, color = tvMuted)
+                        if (activeYear.isNotBlank()) {
+                            TvGlassPill(text = activeYear, textColor = tvMuted)
+                        }
+                        PlayerFormatters.formatRuntimeMinutes(details?.runtimeMinutes)?.let { rt ->
+                            TvGlassPill(text = rt, textColor = tvMuted)
+                        }
+                        details?.genres?.take(3)?.forEach { genre ->
+                            TvGlassPill(text = genre, textColor = tvMuted)
                         }
                     }
 
-                    TvLabel(
-                        text = activeTitle,
-                        size = 44,
-                        modifier = Modifier.widthIn(max = 760.dp),
-                        weight = FontWeight.Bold,
-                        lines = 2
-                    )
-
                     details?.tagline?.takeIf(String::isNotBlank)?.let { tagline ->
-                        TvLabel("„$tagline“", 15, color = tvPrimaryLight, lines = 1)
+                        TvLabel("„$tagline“", 16, color = tvPrimaryLight, weight = FontWeight.Medium)
                     }
 
                     if (activeOverview.isNotBlank()) {
                         TvLabel(
                             text = activeOverview,
                             size = 16,
-                            modifier = Modifier.widthIn(max = 680.dp),
+                            modifier = Modifier.widthIn(max = 700.dp),
                             color = tvMuted,
                             lines = 4
                         )
@@ -184,97 +170,123 @@ internal fun TvDetailsScreen(
                 }
             }
 
-            // Aktionsleiste
+            // Aktionsleiste (Primary Play, Von vorne, Quellen, Trailer, Merkliste, Aus Verlauf, Zurück)
             item("actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
+                    LazyRow(
                         Modifier.focusGroup(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        contentPadding = PaddingValues(vertical = 4.dp)
                     ) {
                         if (activeKind == MediaKind.MOVIE) {
-                            val playLabel = if (hasMovieResume) {
-                                val rem = PlayerFormatters.remainingMinutes(
-                                    movieProgress!!.positionMs,
-                                    movieProgress.durationMs
-                                )
-                                if (rem != null) "Fortsetzen · noch $rem Min." else "Fortsetzen"
-                            } else {
-                                "Abspielen"
-                            }
-                            TvButton(
-                                text = playLabel,
-                                modifier = Modifier.focusRequester(primaryFocus),
-                                primary = true,
-                                symbol = TvSymbol.PLAY,
-                                enabled = details != null
-                            ) {
-                                details?.let { onPlayMovie(it, false) }
-                            }
-                            if (hasMovieResume) {
+                            item("play") {
+                                val playLabel = if (hasMovieResume) {
+                                    val rem = PlayerFormatters.remainingMinutes(
+                                        movieProgress!!.positionMs,
+                                        movieProgress.durationMs
+                                    )
+                                    if (rem != null) "Fortsetzen · noch $rem Min." else "Fortsetzen"
+                                } else {
+                                    "Abspielen"
+                                }
                                 TvButton(
-                                    text = "Von vorne",
-                                    symbol = TvSymbol.REPLAY,
+                                    text = playLabel,
+                                    modifier = Modifier.focusRequester(primaryFocus),
+                                    primary = true,
+                                    symbol = TvSymbol.PLAY,
                                     enabled = details != null
                                 ) {
-                                    details?.let { onPlayMovie(it, true) }
+                                    details?.let { onPlayMovie(it, false) }
                                 }
                             }
-                            TvButton(
-                                text = "Quellen",
-                                symbol = TvSymbol.SOURCES,
-                                enabled = details != null
-                            ) {
-                                details?.let(onPickMovieSources)
+                            if (hasMovieResume) {
+                                item("restart") {
+                                    TvButton(
+                                        text = "Von vorne",
+                                        symbol = TvSymbol.REPLAY,
+                                        enabled = details != null
+                                    ) {
+                                        details?.let { onPlayMovie(it, true) }
+                                    }
+                                }
+                            }
+                            item("sources") {
+                                TvButton(
+                                    text = "Quellen",
+                                    symbol = TvSymbol.SOURCES,
+                                    enabled = details != null
+                                ) {
+                                    details?.let(onPickMovieSources)
+                                }
                             }
                         } else {
                             val epCode = targetEpisode?.let {
                                 PlayerFormatters.episodeCode(it.seasonNumber, it.episodeNumber)
                             }
-                            val playLabel = when {
-                                epCode != null && hasEpisodeResume -> "$epCode fortsetzen"
-                                epCode != null -> "$epCode abspielen"
-                                loadingSeason || loadingDetails -> "Episoden werden geladen …"
-                                else -> "Abspielen"
-                            }
-                            TvButton(
-                                text = playLabel,
-                                modifier = Modifier.focusRequester(primaryFocus),
-                                primary = true,
-                                symbol = TvSymbol.PLAY,
-                                enabled = details != null && targetEpisode != null
-                            ) {
-                                if (details != null && targetEpisode != null) {
-                                    onPlayEpisode(details, targetEpisode, episodes, false)
+                            item("play_ep") {
+                                val playLabel = when {
+                                    epCode != null && hasEpisodeResume -> "$epCode fortsetzen"
+                                    epCode != null -> "$epCode abspielen"
+                                    loadingSeason || loadingDetails -> "Episoden werden geladen …"
+                                    else -> "Abspielen"
+                                }
+                                TvButton(
+                                    text = playLabel,
+                                    modifier = Modifier.focusRequester(primaryFocus),
+                                    primary = true,
+                                    symbol = TvSymbol.PLAY,
+                                    enabled = details != null && targetEpisode != null
+                                ) {
+                                    if (details != null && targetEpisode != null) {
+                                        onPlayEpisode(details, targetEpisode, episodes, false)
+                                    }
                                 }
                             }
                             if (hasEpisodeResume && targetEpisode != null) {
-                                TvButton(
-                                    text = "Von vorne",
-                                    symbol = TvSymbol.REPLAY,
-                                    enabled = details != null
-                                ) {
-                                    details?.let { onPlayEpisode(it, targetEpisode, episodes, true) }
+                                item("restart_ep") {
+                                    TvButton(
+                                        text = "Von vorne",
+                                        symbol = TvSymbol.REPLAY,
+                                        enabled = details != null
+                                    ) {
+                                        details?.let { onPlayEpisode(it, targetEpisode, episodes, true) }
+                                    }
                                 }
                             }
-                            TvButton(
-                                text = if (epCode != null) "Quellen ($epCode)" else "Quellen",
-                                symbol = TvSymbol.SOURCES,
-                                enabled = details != null && targetEpisode != null
-                            ) {
-                                if (details != null && targetEpisode != null) {
-                                    onPickEpisodeSources(details, targetEpisode, episodes)
+                            item("sources_ep") {
+                                TvButton(
+                                    text = if (epCode != null) "Quellen ($epCode)" else "Quellen",
+                                    symbol = TvSymbol.SOURCES,
+                                    enabled = details != null && targetEpisode != null
+                                ) {
+                                    if (details != null && targetEpisode != null) {
+                                        onPickEpisodeSources(details, targetEpisode, episodes)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (primaryTrailer != null) {
+                            item("trailer") {
+                                TvButton(
+                                    text = "Trailer",
+                                    symbol = TvSymbol.TRAILER
+                                ) {
+                                    onWatchTrailer(primaryTrailer)
                                 }
                             }
                         }
 
                         if (libItem != null) {
-                            TvButton(
-                                text = if (savedInWatchlist) "Auf Merkliste" else "Merken",
-                                selected = savedInWatchlist,
-                                symbol = if (savedInWatchlist) TvSymbol.CHECK else TvSymbol.BOOKMARK
-                            ) {
-                                onToggleWatchlist(libItem)
+                            item("watchlist") {
+                                TvButton(
+                                    text = if (savedInWatchlist) "Auf Merkliste" else "Merken",
+                                    selected = savedInWatchlist,
+                                    symbol = if (savedInWatchlist) TvSymbol.CHECK else TvSymbol.BOOKMARK
+                                ) {
+                                    onToggleWatchlist(libItem)
+                                }
                             }
                         }
 
@@ -285,38 +297,51 @@ internal fun TvDetailsScreen(
                             else -> null
                         }
                         if (removableProgressItem != null) {
-                            TvButton(
-                                text = "Aus Verlauf",
-                                symbol = TvSymbol.TRASH
-                            ) {
-                                onRemoveProgress(removableProgressItem)
+                            item("remove_prog") {
+                                TvButton(text = "Aus Verlauf", symbol = TvSymbol.TRASH) {
+                                    onRemoveProgress(removableProgressItem)
+                                }
                             }
                         }
 
-                        TvButton(text = "Zurück", symbol = TvSymbol.CLOSE, onClick = onBack)
+                        item("back") {
+                            TvButton(text = "Zurück", symbol = TvSymbol.CLOSE, onClick = onBack)
+                        }
                     }
 
                     if (notice.isNotBlank()) {
-                        TvLabel(notice, 15, color = tvPrimaryLight, lines = 2)
+                        TvGlassPill(
+                            text = notice,
+                            accent = true,
+                            textColor = tvPrimaryLight
+                        )
                     } else if (loadingDetails) {
                         TvLabel("Details werden geladen …", 14, color = tvSubtle)
                     }
                 }
             }
 
-            // Staffeln & Episoden (nur bei Serien)
+            // Staffeln, interaktive Episoden-Vorschau & 16:9-Episodenleiste
             if (activeKind == MediaKind.SERIES && details != null && details.seasons.isNotEmpty()) {
                 item("seasons") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            TvLabel("Staffeln & Episoden", 20, weight = FontWeight.Bold)
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(17.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(tvProgressGradient)
+                            )
+                            TvLabel("Staffeln & Episoden", 21, weight = FontWeight.Bold)
                             if (loadingSeason) {
                                 TvLabel("Lade Staffel $selectedSeason …", 13, color = tvSubtle)
                             }
                         }
+
                         LazyRow(
                             Modifier.focusGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -330,11 +355,50 @@ internal fun TvDetailsScreen(
                                 }
                             }
                         }
+
+                        // Gläserne Episoden-Vorschau für die aktuell fokussierte Folge
+                        targetEpisode?.let { previewEp ->
+                            val epCode = PlayerFormatters.episodeCode(previewEp.seasonNumber, previewEp.episodeNumber).orEmpty()
+                            val epRuntime = PlayerFormatters.formatRuntimeMinutes(previewEp.runtimeMinutes)
+                            val epMeta = listOfNotNull(
+                                epCode.takeIf(String::isNotBlank),
+                                epRuntime,
+                                previewEp.airDate.takeIf(String::isNotBlank)
+                            ).joinToString("  ·  ")
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 760.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(tvSurfaceGlass)
+                                    .border(1.dp, tvBorder.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    TvLabel(
+                                        previewEp.name.ifBlank { "Folge ${previewEp.episodeNumber}" },
+                                        size = 16,
+                                        weight = FontWeight.Bold
+                                    )
+                                    if (epMeta.isNotBlank()) {
+                                        TvLabel(epMeta, 12, color = tvPrimaryLight, weight = FontWeight.Medium)
+                                    }
+                                }
+                                if (previewEp.overview.isNotBlank()) {
+                                    TvLabel(previewEp.overview, 14, color = tvMuted, lines = 2)
+                                }
+                            }
+                        }
+
                         if (episodes.isNotEmpty()) {
                             LazyRow(
                                 Modifier.focusGroup(),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                contentPadding = PaddingValues(vertical = 4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(vertical = 8.dp)
                             ) {
                                 itemsIndexed(episodes, key = { _, ep -> "${ep.seasonNumber}:${ep.episodeNumber}" }) { _, episode ->
                                     val epLib = episode.toLibraryItem(details)
@@ -378,15 +442,32 @@ internal fun TvDetailsScreen(
             // Besetzung
             if (details != null && details.cast.isNotEmpty()) {
                 item("cast") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvLabel("Besetzung", 20, weight = FontWeight.Bold)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(17.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(tvProgressGradient)
+                            )
+                            TvLabel("Besetzung", 21, weight = FontWeight.Bold)
+                        }
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                             contentPadding = PaddingValues(vertical = 4.dp)
                         ) {
-                            itemsIndexed(details.cast.take(12), key = { _, c -> c.id }) { _, member ->
+                            itemsIndexed(details.cast.take(14), key = { _, c -> c.id }) { _, member ->
                                 Column(
-                                    Modifier.width(104.dp),
+                                    Modifier
+                                        .width(114.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(tvSurfaceGlass)
+                                        .border(1.dp, tvBorder.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                                        .padding(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -394,12 +475,12 @@ internal fun TvDetailsScreen(
                                         Modifier
                                             .size(72.dp)
                                             .clip(CircleShape)
-                                            .background(tvSurface)
-                                            .border(1.dp, tvBorder, CircleShape)
+                                            .background(tvPanel)
+                                            .border(1.5.dp, tvBorder, CircleShape)
                                     ) {
                                         TvArtwork(member.profileUrl, Modifier.fillMaxSize())
                                     }
-                                    TvLabel(member.name, 12, color = tvText, weight = FontWeight.Medium)
+                                    TvLabel(member.name, 12, color = tvText, weight = FontWeight.Bold)
                                     if (member.character.isNotBlank()) {
                                         TvLabel(member.character, 11, color = tvSubtle)
                                     }
@@ -413,14 +494,26 @@ internal fun TvDetailsScreen(
             // Ähnliche Titel
             if (details != null && details.similar.isNotEmpty()) {
                 item("similar") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvLabel("Ähnliche Titel", 20, weight = FontWeight.Bold)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(17.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(tvProgressGradient)
+                            )
+                            TvLabel("Ähnliche Titel", 21, weight = FontWeight.Bold)
+                        }
                         LazyRow(
                             Modifier.focusGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            contentPadding = PaddingValues(vertical = 6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp)
                         ) {
-                            itemsIndexed(details.similar.take(16), key = { _, item -> item.stableKey }) { _, item ->
+                            itemsIndexed(details.similar.take(18), key = { _, item -> item.stableKey }) { _, item ->
                                 EntryTile(
                                     entry = item.toTvCard(),
                                     wide = false,
@@ -437,7 +530,7 @@ internal fun TvDetailsScreen(
 }
 
 /**
- * D-Pad-optimierter Live-Quellen-Picker mit ehrlicher Anbieter-Status-Diagnose.
+ * Premium Deluxe D-Pad-Quellen-Picker mit animiertem Fortschrittsbalken und ehrlicher Anbieter-Diagnose.
  */
 @Composable
 internal fun TvSourcePickerDialog(
@@ -458,27 +551,32 @@ internal fun TvSourcePickerDialog(
             firstFocus.tryFocus()
         }
 
+        val targetFraction = if (update.totalProviders > 0) {
+            (update.checkedProviders.toFloat() / update.totalProviders.toFloat()).coerceIn(0f, 1f)
+        } else 1f
+        val animatedProgress by animateFloatAsState(targetFraction, tween(240), label = "sourceProgress")
+
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.68f))
-                .padding(horizontal = 40.dp, vertical = 28.dp)
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(horizontal = 42.dp, vertical = 28.dp)
         ) {
             Column(
                 Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .widthIn(min = 440.dp, max = 580.dp)
+                    .widthIn(min = 460.dp, max = 600.dp)
                     .fillMaxWidth(0.62f)
-                    .clip(RoundedCornerShape(18.dp))
+                    .shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = tvPrimary, spotColor = tvPrimaryDeep)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(tvSurface)
-                    .border(1.dp, tvBorder, RoundedCornerShape(18.dp))
-                    .padding(24.dp),
+                    .border(1.dp, tvBorder, RoundedCornerShape(20.dp))
+                    .padding(26.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Header
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TvLabel("Stream-Quellen", 24, weight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvLabel("Stream-Quellen", 26, weight = FontWeight.Bold)
                     TvLabel(
                         listOf(title, subtitle).filter(String::isNotBlank).joinToString(" · "),
                         size = 14,
@@ -489,21 +587,37 @@ internal fun TvSourcePickerDialog(
                         update.isLoading && update.totalProviders > 0 ->
                             "Prüfe xStream-Anbieter: ${update.checkedProviders} / ${update.totalProviders} · ${update.sources.size} gefunden …"
                         update.sources.isNotEmpty() ->
-                            "${update.sources.size} abspielbare Quellen gefunden (${update.checkedProviders}/${update.totalProviders} Anbieter geprüft)"
+                            "${update.sources.size} abspielbare Quellen gefunden (${update.checkedProviders}/${update.totalProviders} Anbieter)"
                         else ->
-                            "Keine abspielbaren Streams gefunden (${update.checkedProviders}/${update.totalProviders} Anbieter geprüft)"
+                            "Keine abspielbaren Streams gefunden (${update.checkedProviders}/${update.totalProviders} Anbieter)"
                     }
                     TvLabel(
                         progressText,
                         size = 13,
-                        color = if (update.sources.isNotEmpty()) tvPrimaryLight else if (update.isLoading) tvMuted else tvWarning
+                        color = if (update.sources.isNotEmpty()) tvPrimaryLight else if (update.isLoading) tvMuted else tvWarning,
+                        weight = FontWeight.Medium
                     )
+                    if (update.totalProviders > 0) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(tvPanel)
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(animatedProgress)
+                                    .background(tvProgressGradient)
+                            )
+                        }
+                    }
                 }
 
-                // Scrollbarer Bereich: Gefundene Quellen + Anbieter-Diagnose
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     if (update.sources.isNotEmpty()) {
                         itemsIndexed(update.sources, key = { _, s -> s.id }) { index, source ->
@@ -519,12 +633,12 @@ internal fun TvSourcePickerDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(tvBackground.copy(alpha = 0.7f))
+                                    .background(tvBackground.copy(alpha = 0.72f))
                                     .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
                                     .padding(14.dp)
                             ) {
                                 TvLabel(
-                                    "Tipp: Falls viele Anbieter als blockiert oder nicht erreichbar markiert sind, prüfe in den Einstellungen den DNS-over-HTTPS-Resolver (Cloudflare / Quad9).",
+                                    "Tipp: Falls viele Anbieter als blockiert oder nicht erreichbar markiert sind, wechsle in den Einstellungen unter Netzwerk & DNS auf Cloudflare oder Quad9 DoH.",
                                     size = 13,
                                     color = tvMuted,
                                     lines = 3
@@ -549,7 +663,6 @@ internal fun TvSourcePickerDialog(
                     }
                 }
 
-                // Fußzeile
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -581,25 +694,35 @@ private fun SourceRowItem(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val scale by animateFloatAsState(if (focused) 1.02f else 1f, tween(110), label = "srcScale")
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier
             .fillMaxWidth()
+            .scale(scale)
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
             .background(if (focused) tvPlayFill else tvPanel)
             .border(if (focused) 2.dp else 1.dp, if (focused) tvPrimaryLight else tvBorder, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        ArcticIcon(
-            TvSymbol.PLAY,
-            color = if (focused) tvOnPlay else tvPrimaryLight,
-            size = 15
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (focused) tvPrimaryDeep else tvPrimary.copy(alpha = 0.20f)),
+            contentAlignment = Alignment.Center
+        ) {
+            ArcticIcon(
+                TvSymbol.PLAY,
+                color = if (focused) tvText else tvPrimaryLight,
+                size = 13
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -614,8 +737,8 @@ private fun SourceRowItem(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (focused) tvPrimaryDeep else tvPrimary.copy(alpha = 0.25f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .background(if (focused) tvPrimaryDeep else tvPrimary.copy(alpha = 0.28f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         TvLabel(
                             "EMPFOHLEN",
@@ -653,9 +776,10 @@ private fun ProviderDiagnosticRow(result: ProviderCheckResult) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(tvBackground.copy(alpha = 0.55f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(10.dp))
+            .background(tvBackground.copy(alpha = 0.62f))
+            .border(0.8.dp, tvBorder.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 13.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

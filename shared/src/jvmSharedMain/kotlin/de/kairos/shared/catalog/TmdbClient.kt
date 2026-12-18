@@ -200,6 +200,15 @@ class TmdbClient(
     suspend fun seasonEpisodes(tvId: Int, seasonNumber: Int): List<TmdbEpisode> =
         TmdbJsonParser.parseSeasonEpisodes(getCached("tv/$tvId/season/$seasonNumber?language=de-DE"))
 
+    /** Lädt das beste transparente ClearLogo (DE -> EN) für Hero-Bühne und Detailseiten. */
+    suspend fun logoUrl(kind: MediaKind, tmdbId: Int): String? {
+        if (tmdbId <= 0) return null
+        val endpoint = if (kind == MediaKind.SERIES) "tv/$tmdbId/images" else "movie/$tmdbId/images"
+        return runCatching {
+            TmdbJsonParser.parseBestLogoUrl(getCached("$endpoint?include_image_language=de,en,null"))
+        }.getOrNull()
+    }
+
     private suspend fun discoverKind(kind: MediaKind, filter: DiscoverFilter, page: Int): List<TmdbItem> {
         val params = buildList {
             add("language=de-DE")

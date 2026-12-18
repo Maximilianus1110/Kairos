@@ -8,6 +8,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -16,18 +18,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.kairos.shared.catalog.TmdbClient
-import de.kairos.shared.model.HomeSectionId
 import de.kairos.shared.model.SourceSelectionMode
 import de.kairos.shared.storage.KairosPreferences
 import de.kairos.shared.storage.KairosSettingsSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private val DEFAULT_TV_SPEEDS = listOf(0.95f, 1.0f, 1.25f, 1.5f)
+private val DEFAULT_TV_SPEEDS = listOf(0.75f, 0.95f, 1.0f, 1.25f, 1.5f)
 
+private enum class SettingsTab(val title: String, val symbol: TvSymbol) {
+    PLAYBACK("Wiedergabe", TvSymbol.PLAY),
+    HOME("Startseite", TvSymbol.HOME),
+    NETWORK("Netzwerk & DNS", TvSymbol.SHIELD),
+    ACCOUNTS("Konten & Katalog", TvSymbol.USER),
+    PROVIDERS("xStream-Anbieter", TvSymbol.SOURCES),
+    UPDATES("Updates & Info", TvSymbol.DOWNLOAD),
+}
+
+/**
+ * Premium Deluxe 2-Spalten-Einstellungen (Apple TV / Arctic Fuse 2 Split-Pane) für D-Pad-Fernbedienung.
+ */
 @Composable
 internal fun MainActivity.TvPreferences(
     modifier: Modifier,
@@ -40,290 +56,432 @@ internal fun MainActivity.TvPreferences(
 ) {
     val scope = rememberCoroutineScope()
     val connected by sync.traktConnected.collectAsState()
+    var activeTab by remember { mutableStateOf(SettingsTab.PLAYBACK) }
     var updateInProgress by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
-    var showCategoriesEditor by remember { mutableStateOf(false) }
-    var showProvidersEditor by remember { mutableStateOf(false) }
+    var hasGhToken by remember { mutableStateOf(hasUpdateToken()) }
 
     val enabledProvidersCount = providers.count { it.id !in settings.disabledProviderIds }
     val visibleCategoriesCount = settings.homeSectionOrder.count { it !in settings.hiddenHomeSections }
 
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item("header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TvLabel("Einstellungen", 32, weight = FontWeight.Bold)
+    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                TvLabel("Einstellungen", 34, weight = FontWeight.Bold)
                 TvLabel(
-                    "Kairos TV v${BuildConfig.VERSION_NAME} · Client-seitige xStream-Engine & TMDB",
+                    "Kairos TV v${BuildConfig.VERSION_NAME} · Premium Deluxe Edition",
                     14,
-                    color = tvSubtle
+                    color = tvPrimaryLight,
+                    weight = FontWeight.Medium
                 )
             }
-        }
-
-        if (notice.isNotBlank()) {
-            item("notice") {
+            if (notice.isNotBlank()) {
                 Box(
                     Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tvPrimary.copy(alpha = 0.14f))
-                        .border(1.dp, tvPrimary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .widthIn(max = 520.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tvPrimary.copy(alpha = 0.18f))
+                        .border(1.dp, tvPrimary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    TvLabel(notice, 14, color = tvPrimaryLight, lines = 3)
+                    TvLabel(notice, 13, color = tvPrimaryLight, lines = 2, weight = FontWeight.Medium)
                 }
             }
         }
 
-        // 1. Wiedergabe
-        item("playback") {
-            SettingsCard("WIEDERGABE", "Player-Verhalten, Quellenauswahl und Standard-Geschwindigkeit") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvButton(
-                        text = if (settings.autoPlayNext) "Nächste Folge · Ein" else "Nächste Folge · Aus",
-                        selected = settings.autoPlayNext,
-                        symbol = TvSymbol.NEXT
-                    ) {
-                        prefs.setAutoPlayNext(!settings.autoPlayNext)
-                    }
-                    TvButton(
-                        text = if (settings.nightMode) "Nachtmodus · Ein" else "Nachtmodus · Aus",
-                        selected = settings.nightMode,
-                        symbol = TvSymbol.MOON
-                    ) {
-                        prefs.setNightMode(!settings.nightMode)
-                    }
-                    TvButton(
-                        text = if (settings.sourceSelectionMode == SourceSelectionMode.AUTO_PLAY)
-                            "Quellen · Direkt starten" else "Quellen · Immer wählen",
-                        selected = settings.sourceSelectionMode == SourceSelectionMode.ALWAYS_ASK,
-                        symbol = TvSymbol.SOURCES
-                    ) {
-                        val next = if (settings.sourceSelectionMode == SourceSelectionMode.AUTO_PLAY) {
-                            SourceSelectionMode.ALWAYS_ASK
-                        } else {
-                            SourceSelectionMode.AUTO_PLAY
-                        }
-                        prefs.setSourceSelectionMode(next)
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TvLabel("Standard-Tempo:", 14, color = tvMuted, modifier = Modifier.padding(end = 4.dp))
-                    DEFAULT_TV_SPEEDS.forEach { speed ->
-                        val active = kotlin.math.abs(settings.playbackSpeed - speed) < 0.01f
-                        TvButton(
-                            text = formatSpeedLabel(speed),
-                            selected = active,
-                            onClick = { prefs.setPlaybackSpeed(speed) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Netzwerk & DNS (DoH)
-        item("dns") {
-            SettingsCard(
-                "NETZWERK & DNS (DNS-OVER-HTTPS)",
-                "Umgeht ISP-DNS-Sperren direkt in der App für xStream-Anbieter und Video-CDNs."
+        Row(
+            Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            // Linke Kategorie-Spalte
+            Column(
+                Modifier
+                    .width(260.dp)
+                    .fillMaxHeight()
+                    .focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KairosDnsMode.entries.forEach { mode ->
-                        val active = settings.dnsMode == mode
-                        TvButton(
-                            text = mode.label,
-                            selected = active,
-                            symbol = if (active) TvSymbol.SHIELD else null
-                        ) {
-                            prefs.setDnsMode(mode)
-                            notice = "DNS umgestellt auf ${mode.label}."
-                        }
+                SettingsTab.entries.forEach { tab ->
+                    val subtitle = when (tab) {
+                        SettingsTab.PLAYBACK -> "Tempo ${formatSpeedLabel(settings.playbackSpeed)}"
+                        SettingsTab.HOME -> "$visibleCategoriesCount / ${settings.homeSectionOrder.size} sichtbar"
+                        SettingsTab.NETWORK -> settings.dnsMode.label.substringBefore(" (")
+                        SettingsTab.ACCOUNTS -> if (connected) "Trakt aktiv · TMDB" else "Nur lokal · TMDB"
+                        SettingsTab.PROVIDERS -> "$enabledProvidersCount / ${providers.size} aktiv"
+                        SettingsTab.UPDATES -> "v${BuildConfig.VERSION_NAME}"
                     }
-                }
-            }
-        }
-
-        // 3. Startseite-Kategorien
-        item("home-categories-header") {
-            SettingsCard(
-                "STARTSEITE-KATEGORIEN",
-                "$visibleCategoriesCount von ${settings.homeSectionOrder.size} Kategorien aktiv · Sichtbarkeit & Reihenfolge anpassen"
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvButton(
-                        text = if (showCategoriesEditor) "Kategorien zuklappen" else "Kategorien bearbeiten",
-                        selected = showCategoriesEditor,
-                        symbol = TvSymbol.EPISODES
-                    ) {
-                        showCategoriesEditor = !showCategoriesEditor
-                    }
-                    TvButton(
-                        text = "Standard wiederherstellen",
-                        symbol = TvSymbol.REPLAY
-                    ) {
-                        prefs.resetHomeSections()
-                        notice = "Startseite-Kategorien zurückgesetzt."
-                    }
-                }
-            }
-        }
-
-        if (showCategoriesEditor) {
-            itemsIndexed(settings.homeSectionOrder, key = { _, id -> "cat:${id.name}" }) { index, sectionId ->
-                val isVisible = sectionId !in settings.hiddenHomeSections
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tvSurface)
-                        .border(1.dp, tvBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TvLabel(
-                        text = "${index + 1}. ${sectionId.tvLabel()}",
-                        size = 15,
-                        modifier = Modifier.weight(1f),
-                        color = if (isVisible) tvText else tvSubtle,
-                        weight = if (isVisible) FontWeight.Bold else FontWeight.Normal
+                    SettingsCategoryTile(
+                        tab = tab,
+                        subtitle = subtitle,
+                        selected = activeTab == tab,
+                        onSelect = { activeTab = tab }
                     )
-                    TvButton(
-                        text = if (isVisible) "Sichtbar" else "Ausgeblendet",
-                        selected = isVisible,
-                        symbol = if (isVisible) TvSymbol.EYE else TvSymbol.EYE_SLASH
-                    ) {
-                        prefs.setHomeSectionVisible(sectionId, !isVisible)
-                    }
-                    TvButton(
-                        text = "Hoch",
-                        symbol = TvSymbol.ARROW_UP,
-                        enabled = index > 0
-                    ) {
-                        prefs.moveHomeSection(sectionId, -1)
-                    }
-                    TvButton(
-                        text = "Runter",
-                        symbol = TvSymbol.ARROW_DOWN,
-                        enabled = index < settings.homeSectionOrder.lastIndex
-                    ) {
-                        prefs.moveHomeSection(sectionId, +1)
-                    }
                 }
             }
-        }
 
-        // 4. Trakt & TMDB
-        item("accounts") {
-            SettingsCard(
-                "KONTEN & KATALOG (TRAKT / TMDB)",
-                "Trakt synchronisiert Merkliste & Verlauf. TMDB liefert deutsche Katalogdaten & Bilder."
+            // Rechte Detail-Spalte
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .focusGroup(),
+                contentPadding = PaddingValues(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvButton(
-                        text = if (connected) "Trakt aktualisieren" else "Trakt verbinden",
-                        selected = connected,
-                        symbol = TvSymbol.REFRESH
-                    ) {
-                        if (connecting) return@TvButton
-                        if (connected) {
-                            scope.launch {
-                                connecting = true
-                                try {
-                                    sync.refreshTrakt()
-                                    notice = "Trakt erfolgreich aktualisiert."
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    notice = e.message?.takeIf(String::isNotBlank)
-                                        ?: "Trakt ist derzeit nicht erreichbar."
-                                } finally {
-                                    connecting = false
+                when (activeTab) {
+                    SettingsTab.PLAYBACK -> {
+                        item("pb_behavior") {
+                            SettingsCard(
+                                "WIEDERGABE-VERHALTEN",
+                                "Steuere Autoplay, Nachtmodus und ob vor dem Start automatisch gespielt oder die Quellenliste geöffnet wird."
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    TvButton(
+                                        text = if (settings.autoPlayNext) "Autoplay nächste Folge · Ein" else "Autoplay nächste Folge · Aus",
+                                        selected = settings.autoPlayNext,
+                                        symbol = TvSymbol.NEXT
+                                    ) {
+                                        prefs.setAutoPlayNext(!settings.autoPlayNext)
+                                    }
+                                    TvButton(
+                                        text = if (settings.nightMode) "Nachtmodus · Ein" else "Nachtmodus · Aus",
+                                        selected = settings.nightMode,
+                                        symbol = TvSymbol.MOON
+                                    ) {
+                                        prefs.setNightMode(!settings.nightMode)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    TvButton(
+                                        text = "Direkt starten (empfohlen)",
+                                        selected = settings.sourceSelectionMode == SourceSelectionMode.AUTO_PLAY,
+                                        symbol = TvSymbol.PLAY
+                                    ) {
+                                        prefs.setSourceSelectionMode(SourceSelectionMode.AUTO_PLAY)
+                                    }
+                                    TvButton(
+                                        text = "Immer zuerst Quelle wählen",
+                                        selected = settings.sourceSelectionMode == SourceSelectionMode.ALWAYS_ASK,
+                                        symbol = TvSymbol.SOURCES
+                                    ) {
+                                        prefs.setSourceSelectionMode(SourceSelectionMode.ALWAYS_ASK)
+                                    }
                                 }
                             }
-                        } else {
-                            promptForTraktCredentials { clientId, clientSecret ->
-                                if (clientId.isNotBlank()) scope.launch {
-                                    connecting = true
-                                    try {
-                                        val code = sync.beginTrakt(clientId, clientSecret)
-                                        val dialog = AlertDialog.Builder(this@TvPreferences)
-                                            .setTitle("Trakt verbinden")
-                                            .setMessage(
-                                                "1. Öffne am Handy oder PC:\n${code.verificationUrl}\n\n" +
-                                                    "2. Gib diesen Code ein:\n${code.userCode}\n\n" +
-                                                    "Dieser Dialog schließt sich automatisch nach Bestätigung."
-                                            )
-                                            .setNegativeButton("Abbrechen", null)
-                                            .create()
-                                        val job = coroutineContext[kotlinx.coroutines.Job]
-                                        dialog.setOnCancelListener { job?.cancel() }
-                                        dialog.setOnDismissListener { job?.cancel() }
-                                        dialog.show()
-                                        try {
-                                            sync.connectTrakt(clientId, code)
-                                            sync.refreshTrakt()
-                                            notice = "Trakt erfolgreich verbunden und synchronisiert."
-                                        } finally {
-                                            dialog.setOnDismissListener(null)
-                                            dialog.dismiss()
+                        }
+                        item("pb_speed") {
+                            SettingsCard(
+                                "STANDARD-GESCHWINDIGKEIT",
+                                "Legt das Standard-Wiedergabetempo fest (jederzeit auch live im Player-OSD über das Tempo-Symbol änderbar)."
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DEFAULT_TV_SPEEDS.forEach { speed ->
+                                        val active = kotlin.math.abs(settings.playbackSpeed - speed) < 0.01f
+                                        TvButton(
+                                            text = formatSpeedLabel(speed),
+                                            selected = active,
+                                            onClick = { prefs.setPlaybackSpeed(speed) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsTab.HOME -> {
+                        item("home_head") {
+                            SettingsCard(
+                                "STARTSEITE-KATEGORIEN",
+                                "$visibleCategoriesCount von ${settings.homeSectionOrder.size} Kategorien aktiv. Blende Reihen ein/aus oder ändere ihre Reihenfolge."
+                            ) {
+                                TvButton(
+                                    text = "Standard-Reihenfolge wiederherstellen",
+                                    symbol = TvSymbol.REPLAY
+                                ) {
+                                    prefs.resetHomeSections()
+                                    notice = "Startseite-Kategorien zurückgesetzt."
+                                }
+                            }
+                        }
+                        itemsIndexed(settings.homeSectionOrder, key = { _, id -> "cat:${id.name}" }) { index, sectionId ->
+                            val isVisible = sectionId !in settings.hiddenHomeSections
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tvSurfaceGlass)
+                                    .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TvLabel(
+                                    text = "${index + 1}. ${sectionId.tvLabel()}",
+                                    size = 15,
+                                    modifier = Modifier.weight(1f),
+                                    color = if (isVisible) tvText else tvSubtle,
+                                    weight = if (isVisible) FontWeight.Bold else FontWeight.Normal
+                                )
+                                TvButton(
+                                    text = if (isVisible) "Sichtbar" else "Aus",
+                                    selected = isVisible,
+                                    symbol = if (isVisible) TvSymbol.EYE else TvSymbol.EYE_SLASH
+                                ) {
+                                    prefs.setHomeSectionVisible(sectionId, !isVisible)
+                                }
+                                TvButton(
+                                    text = "Hoch",
+                                    symbol = TvSymbol.ARROW_UP,
+                                    enabled = index > 0
+                                ) {
+                                    prefs.moveHomeSection(sectionId, -1)
+                                }
+                                TvButton(
+                                    text = "Runter",
+                                    symbol = TvSymbol.ARROW_DOWN,
+                                    enabled = index < settings.homeSectionOrder.lastIndex
+                                ) {
+                                    prefs.moveHomeSection(sectionId, +1)
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsTab.NETWORK -> {
+                        item("net_dns") {
+                            SettingsCard(
+                                "VERSCHLÜSSELTES DNS (DNS-OVER-HTTPS)",
+                                "Löst xStream-Anbieter und Video-CDNs über verschlüsseltes DoH direkt in der App auf – umgeht typische Provider-DNS-Sperren ohne Router-Eingriff."
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    KairosDnsMode.entries.forEach { mode ->
+                                        val active = settings.dnsMode == mode
+                                        TvButton(
+                                            text = if (active) "${mode.label} · Aktiv" else mode.label,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            selected = active,
+                                            symbol = if (active) TvSymbol.SHIELD else TvSymbol.SLIDERS
+                                        ) {
+                                            prefs.setDnsMode(mode)
+                                            notice = "DNS-Resolver umgestellt auf ${mode.label}."
                                         }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        notice = e.message?.takeIf(String::isNotBlank)
-                                            ?: "Trakt konnte nicht verbunden werden. Client-ID, Client-Secret und Netzwerk prüfen."
-                                    } finally {
-                                        connecting = false
                                     }
                                 }
                             }
                         }
                     }
 
-                    if (connected) {
-                        TvButton("Trakt trennen", symbol = TvSymbol.CLOSE) {
-                            scope.launch {
-                                sync.disconnectTrakt()
-                                notice = "Trakt-Verbindung getrennt."
+                    SettingsTab.ACCOUNTS -> {
+                        item("acc_trakt") {
+                            SettingsCard(
+                                "TRAKT-SYNCHRONISATION",
+                                if (connected) "Verbunden · Merkliste und Wiedergabefortschritt werden mit deinem Trakt-Konto abgeglichen."
+                                else "Verbinde deine eigene Trakt-Anwendung (Client-ID & Client-Secret), um Merkliste & Verlauf zwischen Handy und TV zu synchronisieren."
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    TvButton(
+                                        text = if (connected) "Jetzt synchronisieren" else "Trakt verbinden",
+                                        primary = !connected,
+                                        selected = connected,
+                                        symbol = TvSymbol.REFRESH
+                                    ) {
+                                        if (connecting) return@TvButton
+                                        if (connected) {
+                                            scope.launch {
+                                                connecting = true
+                                                try {
+                                                    sync.refreshTrakt()
+                                                    notice = "Trakt erfolgreich aktualisiert."
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    notice = e.message?.takeIf(String::isNotBlank)
+                                                        ?: "Trakt ist derzeit nicht erreichbar."
+                                                } finally {
+                                                    connecting = false
+                                                }
+                                            }
+                                        } else {
+                                            promptForTraktCredentials { clientId, clientSecret ->
+                                                if (clientId.isNotBlank()) scope.launch {
+                                                    connecting = true
+                                                    try {
+                                                        val code = sync.beginTrakt(clientId, clientSecret)
+                                                        val dialog = AlertDialog.Builder(this@TvPreferences)
+                                                            .setTitle("Trakt verbinden")
+                                                            .setMessage(
+                                                                "1. Öffne am Handy oder PC:\n${code.verificationUrl}\n\n" +
+                                                                    "2. Gib diesen Code ein:\n${code.userCode}\n\n" +
+                                                                    "Dieser Dialog schließt sich automatisch nach Bestätigung."
+                                                            )
+                                                            .setNegativeButton("Abbrechen", null)
+                                                            .create()
+                                                        val job = coroutineContext[kotlinx.coroutines.Job]
+                                                        dialog.setOnCancelListener { job?.cancel() }
+                                                        dialog.setOnDismissListener { job?.cancel() }
+                                                        dialog.show()
+                                                        try {
+                                                            sync.connectTrakt(clientId, code)
+                                                            sync.refreshTrakt()
+                                                            notice = "Trakt erfolgreich verbunden und synchronisiert."
+                                                        } finally {
+                                                            dialog.setOnDismissListener(null)
+                                                            dialog.dismiss()
+                                                        }
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (e: Exception) {
+                                                        notice = e.message?.takeIf(String::isNotBlank)
+                                                            ?: "Trakt konnte nicht verbunden werden. Client-ID, Client-Secret und Netzwerk prüfen."
+                                                    } finally {
+                                                        connecting = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (connected) {
+                                        TvButton("Trakt trennen", symbol = TvSymbol.CLOSE) {
+                                            scope.launch {
+                                                sync.disconnectTrakt()
+                                                notice = "Trakt-Verbindung getrennt."
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item("acc_tmdb") {
+                            SettingsCard(
+                                "THE MOVIE DATABASE (TMDB)",
+                                if (settings.hasCustomTmdbToken) "Eigener TMDB-Token verschlüsselt gespeichert."
+                                else "TMDB liefert deutsche Titel, Beschreibungen, Filmlogos, Staffeln & Empfehlungen."
+                            ) {
+                                TvButton(
+                                    text = if (settings.hasCustomTmdbToken) "TMDB-Token ändern" else "TMDB-Token eintragen",
+                                    selected = settings.hasEffectiveTmdbToken,
+                                    symbol = TvSymbol.CHECK
+                                ) {
+                                    promptForValue(
+                                        title = "TMDB API-Token",
+                                        message = "TMDB API Read Access Token (v4) oder 32-stelligen v3 API-Key eingeben. Leeres Feld entfernt den eigenen Token.",
+                                        secret = true
+                                    ) { candidate ->
+                                        scope.launch {
+                                            if (candidate.isBlank()) {
+                                                prefs.clearTmdbToken()
+                                                tmdb.clearCache()
+                                                onCatalogInvalidated()
+                                                notice = "Eigener TMDB-Token entfernt."
+                                            } else {
+                                                notice = "TMDB-Token wird geprüft …"
+                                                val valid = tmdb.validateToken(candidate)
+                                                if (valid) {
+                                                    prefs.saveTmdbToken(candidate)
+                                                    tmdb.clearCache()
+                                                    onCatalogInvalidated()
+                                                    notice = "TMDB-Token geprüft und verschlüsselt gespeichert."
+                                                } else {
+                                                    notice = "TMDB-Token ungültig oder TMDB nicht erreichbar."
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    TvButton(
-                        text = if (settings.hasCustomTmdbToken) "TMDB-Token ändern" else "TMDB-Token eintragen",
-                        selected = settings.hasEffectiveTmdbToken,
-                        symbol = TvSymbol.CHECK
-                    ) {
-                        promptForValue(
-                            title = "TMDB API-Token",
-                            message = "TMDB API Read Access Token (v4) oder 32-stelligen v3 API-Key eingeben. Leeres Feld entfernt den eigenen Token.",
-                            secret = true
-                        ) { candidate ->
-                            scope.launch {
-                                if (candidate.isBlank()) {
-                                    prefs.clearTmdbToken()
-                                    tmdb.clearCache()
-                                    onCatalogInvalidated()
-                                    notice = "Eigener TMDB-Token entfernt."
-                                } else {
-                                    notice = "TMDB-Token wird geprüft …"
-                                    val valid = tmdb.validateToken(candidate)
-                                    if (valid) {
-                                        prefs.saveTmdbToken(candidate)
-                                        tmdb.clearCache()
-                                        onCatalogInvalidated()
-                                        notice = "TMDB-Token geprüft und verschlüsselt gespeichert."
-                                    } else {
-                                        notice = "TMDB-Token ungültig oder TMDB nicht erreichbar."
+                    SettingsTab.PROVIDERS -> {
+                        item("prov_head") {
+                            SettingsCard(
+                                "CLIENTSEITIGE XSTREAM-ANBIETER",
+                                "$enabledProvidersCount von ${providers.size} Anbietern aktiv. Deaktiviere langsame oder unerwünschte Quellen."
+                            ) {}
+                        }
+                        itemsIndexed(providers, key = { _, p -> "prov:${p.id}" }) { _, provider ->
+                            val enabled = provider.id !in settings.disabledProviderIds
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tvSurfaceGlass)
+                                    .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TvLabel(
+                                        provider.name,
+                                        15,
+                                        color = if (enabled) tvText else tvSubtle,
+                                        weight = FontWeight.Bold
+                                    )
+                                    TvLabel(
+                                        if (provider.hasSeries) "Filme & Serien" else "Nur Filme",
+                                        12,
+                                        color = tvSubtle
+                                    )
+                                }
+                                TvButton(
+                                    text = if (enabled) "Aktiv" else "Deaktiviert",
+                                    selected = enabled,
+                                    symbol = if (enabled) TvSymbol.CHECK else TvSymbol.CLOSE
+                                ) {
+                                    prefs.toggleProvider(provider.id, !enabled)
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsTab.UPDATES -> {
+                        item("upd_card") {
+                            SettingsCard(
+                                "KAIROS TV IN-APP-UPDATER",
+                                "Prüft GitHub-Releases und den dev-apks-Branch von Maximilianus1110/Kairos automatisch auf neuere TV-Versionen inkl. Signaturprüfung."
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TvGlassPill(
+                                        text = "Installiert: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                                        accent = true
+                                    )
+                                    TvGlassPill(
+                                        text = if (hasGhToken) "GitHub-Token hinterlegt" else "GitHub-Token fehlt",
+                                        symbol = if (hasGhToken) TvSymbol.CHECK else TvSymbol.CLOSE,
+                                        symbolColor = if (hasGhToken) tvSuccess else tvWarning
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    TvButton(
+                                        text = if (updateInProgress) "Prüfe GitHub …" else "Nach Updates suchen",
+                                        primary = true,
+                                        symbol = TvSymbol.DOWNLOAD,
+                                        enabled = !updateInProgress
+                                    ) {
+                                        if (!updateInProgress) scope.launch {
+                                            updateInProgress = true
+                                            try {
+                                                notice = checkUpdate()
+                                                hasGhToken = hasUpdateToken()
+                                            } finally {
+                                                updateInProgress = false
+                                            }
+                                        }
+                                    }
+                                    TvButton("GitHub-Token", symbol = TvSymbol.SHIELD) {
+                                        editUpdateToken {
+                                            hasGhToken = hasUpdateToken()
+                                        }
                                     }
                                 }
                             }
@@ -332,81 +490,59 @@ internal fun MainActivity.TvPreferences(
                 }
             }
         }
+    }
+}
 
-        // 5. xStream-Anbieter
-        item("providers-header") {
-            SettingsCard(
-                "XSTREAM-ANBIETER",
-                "$enabledProvidersCount von ${providers.size} clientseitigen Anbietern aktiv"
-            ) {
-                TvButton(
-                    text = if (showProvidersEditor) "Anbieter zuklappen" else "Anbieter verwalten",
-                    selected = showProvidersEditor,
-                    symbol = TvSymbol.SOURCES
-                ) {
-                    showProvidersEditor = !showProvidersEditor
-                }
+@Composable
+private fun SettingsCategoryTile(
+    tab: SettingsTab,
+    subtitle: String,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    val bg = when {
+        focused -> tvPlayFill
+        selected -> tvPrimary.copy(alpha = 0.22f)
+        else -> tvSurfaceGlass
+    }
+    val titleColor = when {
+        focused -> tvOnPlay
+        selected -> tvPrimaryLight
+        else -> tvText
+    }
+    val subColor = when {
+        focused -> tvOnPlay.copy(alpha = 0.72f)
+        else -> tvSubtle
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onFocusChanged {
+                focused = it.isFocused
+                if (focused) onSelect()
             }
-        }
-
-        if (showProvidersEditor) {
-            itemsIndexed(providers, key = { _, p -> "prov:${p.id}" }) { _, provider ->
-                val enabled = provider.id !in settings.disabledProviderIds
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tvSurface)
-                        .border(1.dp, tvBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        TvLabel(provider.name, 15, color = if (enabled) tvText else tvSubtle, weight = FontWeight.Bold)
-                        TvLabel(
-                            if (provider.hasSeries) "Filme & Serien" else "Nur Filme",
-                            12,
-                            color = tvSubtle
-                        )
-                    }
-                    TvButton(
-                        text = if (enabled) "Aktiv" else "Deaktiviert",
-                        selected = enabled,
-                        symbol = if (enabled) TvSymbol.CHECK else TvSymbol.CLOSE
-                    ) {
-                        prefs.toggleProvider(provider.id, !enabled)
-                    }
-                }
-            }
-        }
-
-        // 6. Kairos TV Updater
-        item("updater") {
-            SettingsCard(
-                "KAIROS TV AKTUALISIEREN",
-                "Direkte Updates aus dem privaten GitHub-Repository (Maximilianus1110/Kairos)"
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvButton(
-                        text = if (updateInProgress) "Prüfe …" else "Update prüfen",
-                        symbol = TvSymbol.REFRESH,
-                        enabled = !updateInProgress
-                    ) {
-                        if (!updateInProgress) scope.launch {
-                            updateInProgress = true
-                            try {
-                                notice = checkUpdate()
-                            } finally {
-                                updateInProgress = false
-                            }
-                        }
-                    }
-                    TvButton("GitHub-Token", symbol = TvSymbol.SHIELD) {
-                        editUpdateToken()
-                    }
-                }
-            }
+            .clip(shape)
+            .background(bg)
+            .border(
+                width = if (focused || selected) 1.5.dp else 1.dp,
+                color = when {
+                    focused -> tvPrimaryLight
+                    selected -> tvPrimary.copy(alpha = 0.65f)
+                    else -> tvBorder.copy(alpha = 0.75f)
+                },
+                shape = shape
+            )
+            .clickable(role = Role.Button, onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        ArcticIcon(tab.symbol, color = titleColor, size = 16)
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            TvLabel(tab.title, 15, color = titleColor, weight = FontWeight.Bold)
+            TvLabel(subtitle, 11, color = subColor)
         }
     }
 }
@@ -420,15 +556,15 @@ private fun SettingsCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(tvSurface)
-            .border(1.dp, tvBorder, RoundedCornerShape(14.dp))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(tvSurfaceGlass)
+            .border(1.dp, tvBorder, RoundedCornerShape(16.dp))
+            .padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             TvLabel(title, 12, color = tvPrimaryLight, weight = FontWeight.Bold)
-            TvLabel(subtitle, 13, color = tvMuted, lines = 2)
+            TvLabel(subtitle, 14, color = tvMuted, lines = 3)
         }
         content()
     }

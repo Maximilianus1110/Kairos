@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -84,8 +85,16 @@ internal fun PlayerOverlay(
     val timeline = remember { FocusRequester() }
     val speedChanged = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.01f
     val speedText = formatSpeedLabel(playbackSpeed)
+    val currentClock = rememberLiveClock()
+    val finishClock = remember(positionMs / 15_000L, durationMs, playbackSpeed) {
+        if (durationMs > positionMs && durationMs > 0L) {
+            val remainingAdjustedMs = ((durationMs - positionMs) / playbackSpeed.coerceAtLeast(0.5f)).toLong()
+            formatCurrentTime(remainingAdjustedMs)
+        } else {
+            null
+        }
+    }
 
-    // Fokus-Reihenfolge orientiert sich an Arctic Fuse 2 VideoOSD.xml.
     val actions = buildList {
         val label = when {
             ended -> "Von Anfang an"
@@ -147,50 +156,77 @@ internal fun PlayerOverlay(
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { showCallback() } })
         if (!visible && segment != null) {
-            TvLabel(
-                segment.label,
-                14,
+            Row(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(26.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(tvSurface.copy(alpha = 0.92f))
-                    .border(1.dp, tvPrimary.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                color = tvText,
-                weight = FontWeight.Bold
-            )
+                    .padding(30.dp)
+                    .shadow(16.dp, RoundedCornerShape(999.dp), ambientColor = tvPrimary, spotColor = tvPrimaryLight)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(tvSurfaceGlass)
+                    .border(1.dp, tvPrimaryLight.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ArcticIcon(TvSymbol.NEXT, color = tvPrimaryLight, size = 13)
+                TvLabel(segment.label, 14, color = tvText, weight = FontWeight.Bold)
+            }
         }
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(animationSpec = tween(250)),
-            exit = fadeOut(animationSpec = tween(200)),
+            enter = fadeIn(animationSpec = tween(240)),
+            exit = fadeOut(animationSpec = tween(190)),
         ) {
             Box(Modifier.fillMaxSize()) {
-                Column(
+                // Obere Kino-Leiste mit Titel, Quelle, Uhrzeit & voraussichtlichem Ende (Arctic Fuse 2 Stil)
+                Row(
                     Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(tvBackground.copy(alpha = 0.90f), Color.Transparent)))
-                        .padding(start = 34.dp, top = 26.dp, end = 34.dp, bottom = 42.dp)
+                        .background(Brush.verticalGradient(listOf(tvBackground.copy(alpha = 0.92f), Color.Transparent)))
+                        .padding(start = 38.dp, top = 26.dp, end = 38.dp, bottom = 46.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
                 ) {
-                    TvLabel(title, 28, weight = FontWeight.Bold, lines = 2)
-                    val topSub = listOfNotNull(
-                        source?.takeIf(String::isNotBlank),
-                        if (speedChanged) "Tempo $speedText" else null
-                    ).joinToString("  ·  ")
-                    if (topSub.isNotBlank()) {
-                        TvLabel(topSub, 14, Modifier.padding(top = 4.dp), color = tvMuted)
+                    Column(Modifier.weight(1f).padding(end = 24.dp)) {
+                        TvLabel(title, 28, weight = FontWeight.Bold, lines = 2)
+                        val topSub = listOfNotNull(
+                            source?.takeIf(String::isNotBlank),
+                            if (speedChanged) "Tempo $speedText" else null
+                        ).joinToString("  ·  ")
+                        if (topSub.isNotBlank()) {
+                            TvLabel(topSub, 14, Modifier.padding(top = 4.dp), color = tvMuted)
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (finishClock != null) {
+                            TvGlassPill(
+                                text = "Endet um $finishClock",
+                                accent = true,
+                                textColor = tvPrimaryLight
+                            )
+                        }
+                        TvGlassPill(
+                            text = currentClock,
+                            symbol = TvSymbol.CLOCK,
+                            symbolColor = tvSubtle,
+                            textColor = tvText
+                        )
                     }
                 }
+
+                // Untere Kino-Leiste mit Timeline & Frosted-Glass-Dock
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, tvBackground.copy(alpha = 0.96f))))
-                        .padding(start = 34.dp, top = 56.dp, end = 34.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, tvBackground.copy(alpha = 0.97f))))
+                        .padding(start = 38.dp, top = 60.dp, end = 38.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (hasQuickAction) {
                         val label = if (cancelAuto) "Autoplay abbrechen · $countdown s" else segment!!.label
@@ -201,6 +237,7 @@ internal fun PlayerOverlay(
                                 .focusRequester(skipFocus)
                                 .focusProperties { down = if (durationMs > 0) timeline else primary },
                             primary = !cancelAuto,
+                            symbol = if (cancelAuto) TvSymbol.CLOSE else TvSymbol.NEXT,
                             onFocus = { if (it) focusedId = "quick" },
                             onClick = if (cancelAuto) onCancelNext else onSkip
                         )
@@ -211,7 +248,7 @@ internal fun PlayerOverlay(
                         else -> null
                     }
                     if (status != null) {
-                        TvLabel(status, 15, color = if (error != null) tvError else tvText, lines = 2)
+                        TvLabel(status, 15, color = if (error != null) tvError else tvPrimaryLight, lines = 2)
                     }
                     if (durationMs > 0L) {
                         SeekStrip(
@@ -220,36 +257,48 @@ internal fun PlayerOverlay(
                         )
                     }
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        actions.forEachIndexed { index, action ->
-                            val leftKey = ids.getOrNull(index - 1)
-                            val rightKey = ids.getOrNull(index + 1)
-                            OsdButton(
-                                action = action,
-                                modifier = Modifier.focusRequester(requesters.getValue(action.id)).focusProperties {
-                                    left = leftKey?.let(requesters::getValue) ?: FocusRequester.Cancel
-                                    right = rightKey?.let(requesters::getValue) ?: FocusRequester.Cancel
-                                    up = when {
-                                        durationMs > 0L -> timeline
-                                        hasQuickAction -> skipFocus
-                                        else -> FocusRequester.Cancel
-                                    }
-                                    down = FocusRequester.Cancel
-                                },
-                                primary = index == 0,
-                                onFocus = {
-                                    focusedId = action.id
-                                    onShowControls()
-                                },
-                            )
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(tvSurfaceGlass)
+                                .border(1.dp, tvBorder.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            actions.forEachIndexed { index, action ->
+                                val leftKey = ids.getOrNull(index - 1)
+                                val rightKey = ids.getOrNull(index + 1)
+                                OsdButton(
+                                    action = action,
+                                    modifier = Modifier.focusRequester(requesters.getValue(action.id)).focusProperties {
+                                        left = leftKey?.let(requesters::getValue) ?: FocusRequester.Cancel
+                                        right = rightKey?.let(requesters::getValue) ?: FocusRequester.Cancel
+                                        up = when {
+                                            durationMs > 0L -> timeline
+                                            hasQuickAction -> skipFocus
+                                            else -> FocusRequester.Cancel
+                                        }
+                                        down = FocusRequester.Cancel
+                                    },
+                                    primary = index == 0,
+                                    onFocus = {
+                                        focusedId = action.id
+                                        onShowControls()
+                                    },
+                                )
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
+
                         val caption = if (focusedId == "timeline") "Spulen (◄ −10 s / ► +30 s)" else
                             actions.firstOrNull { it.id == focusedId }?.label.orEmpty()
-                        TvLabel(caption, 14, color = tvMuted, weight = FontWeight.Medium)
+                        if (caption.isNotBlank()) {
+                            TvGlassPill(text = caption, textColor = tvText)
+                        }
                     }
                 }
             }
@@ -269,13 +318,13 @@ private fun SeekStrip(
     val interactionCallback by rememberUpdatedState(onInteraction)
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TvLabel(timestamp(position), 13, color = if (focused) tvText else tvMuted, weight = FontWeight.Medium)
+            TvLabel(timestamp(position), 13, color = if (focused) tvText else tvMuted, weight = FontWeight.Bold)
             TvLabel("-" + timestamp((duration - position).coerceAtLeast(0)), 13, color = tvMuted)
         }
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .height(28.dp)
+                .height(30.dp)
                 .focusRequester(focusRequester)
                 .focusProperties { down = primary; up = quickAction ?: FocusRequester.Cancel }
                 .onFocusChanged {
@@ -313,7 +362,7 @@ private fun SeekStrip(
                     }
                 }
         ) {
-            val diameter = if (focused) 16.dp else 10.dp
+            val diameter = if (focused) 17.dp else 11.dp
             val track = if (focused) 6.dp else 4.dp
             Box(
                 Modifier
@@ -323,13 +372,14 @@ private fun SeekStrip(
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = if (focused) 0.34f else 0.20f))
             ) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tvPrimary))
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tvProgressGradient))
             }
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
                     .offset(x = (maxWidth - diameter) * fraction)
                     .size(diameter)
+                    .shadow(if (focused) 12.dp else 0.dp, CircleShape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
                     .clip(CircleShape)
                     .background(if (focused) tvPlayFill else tvPrimaryLight)
             )
@@ -349,7 +399,7 @@ private fun OsdButton(action: OsdAction, modifier: Modifier, primary: Boolean, o
         focused -> tvPlayFill
         action.active -> tvPrimary.copy(alpha = 0.28f)
         primary -> tvPanel
-        else -> Color.White.copy(alpha = 0.10f)
+        else -> Color.White.copy(alpha = 0.08f)
     }
     val borderColor = when {
         focused -> tvPrimaryLight
@@ -358,7 +408,8 @@ private fun OsdButton(action: OsdAction, modifier: Modifier, primary: Boolean, o
     }
     Box(
         modifier
-            .size(if (primary) 52.dp else 44.dp)
+            .size(if (primary) 50.dp else 42.dp)
+            .shadow(if (focused) 12.dp else 0.dp, CircleShape, ambientColor = tvPrimary, spotColor = tvPrimaryLight)
             .onFocusChanged {
                 focused = it.isFocused
                 if (focused) onFocus()
@@ -370,7 +421,7 @@ private fun OsdButton(action: OsdAction, modifier: Modifier, primary: Boolean, o
             .clickable(role = Role.Button, onClick = action.run),
         contentAlignment = Alignment.Center
     ) {
-        ArcticIcon(action.symbol, iconColor, size = if (primary) 20 else 16)
+        ArcticIcon(action.symbol, iconColor, size = if (primary) 19 else 15)
     }
 }
 
@@ -387,8 +438,8 @@ internal fun PlayerPicker(title: String, options: List<PlayerOption>, close: () 
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.56f))
-                .padding(horizontal = 32.dp, vertical = 26.dp)
+                .background(Color.Black.copy(alpha = 0.62f))
+                .padding(horizontal = 36.dp, vertical = 28.dp)
         ) {
             Column(
                 Modifier
@@ -396,18 +447,19 @@ internal fun PlayerPicker(title: String, options: List<PlayerOption>, close: () 
                     .fillMaxHeight()
                     .widthIn(max = 460.dp)
                     .fillMaxWidth(0.52f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = tvPrimary, spotColor = tvPrimaryDeep)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(tvSurface)
-                    .border(1.dp, tvBorder, RoundedCornerShape(16.dp))
-                    .padding(22.dp),
+                    .border(1.dp, tvBorder, RoundedCornerShape(20.dp))
+                    .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TvLabel(title, 24, weight = FontWeight.Bold)
+                TvLabel(title, 25, weight = FontWeight.Bold)
                 if (options.isNotEmpty()) {
                     LazyColumn(
                         Modifier.weight(1f).fillMaxWidth(),
                         state = listState,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         itemsIndexed(options) { index, option ->
                             TvButton(

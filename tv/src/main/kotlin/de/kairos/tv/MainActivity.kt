@@ -1,5 +1,7 @@
 package de.kairos.tv
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -130,6 +132,7 @@ private fun MainActivity.TvExperience(
     var detailStack by remember { mutableStateOf<List<TvCardItem>>(emptyList()) }
     val activeCard = detailStack.lastOrNull()
     var activeDetails by remember { mutableStateOf<TmdbDetails?>(null) }
+    var activeDetailsLogo by remember { mutableStateOf<String?>(null) }
     var detailsLoading by remember { mutableStateOf(false) }
     var selectedSeason by remember { mutableIntStateOf(1) }
     var seasonEpisodesMap by remember { mutableStateOf<Map<Int, List<TmdbEpisode>>>(emptyMap()) }
@@ -504,16 +507,18 @@ private fun MainActivity.TvExperience(
         }
     }
 
-    // 5. Details & Staffeln laden, sobald sich der oberste Detail-Eintrag ändert
+    // 5. Details, ClearLogo & Staffeln laden, sobald sich der oberste Detail-Eintrag ändert
     LaunchedEffect(activeCard?.key) {
         val card = activeCard
         if (card == null) {
             activeDetails = null
+            activeDetailsLogo = null
             seasonEpisodesMap = emptyMap()
             detailNotice = ""
             return@LaunchedEffect
         }
         activeDetails = null
+        activeDetailsLogo = null
         seasonEpisodesMap = emptyMap()
         detailNotice = ""
         detailsLoading = true
@@ -526,8 +531,13 @@ private fun MainActivity.TvExperience(
                 detailNotice = "Kein TMDB-Eintrag für „${card.title}“ gefunden."
                 return@LaunchedEffect
             }
-            val loaded = tmdb.details(card.kind, resolvedId)
+            val (loaded, logo) = supervisorScope {
+                val detailsJob = async { tmdb.details(card.kind, resolvedId) }
+                val logoJob = async { runCatching { tmdb.logoUrl(card.kind, resolvedId) }.getOrNull() }
+                detailsJob.await() to logoJob.await()
+            }
             activeDetails = loaded
+            activeDetailsLogo = logo
             if (loaded.kind == MediaKind.SERIES && loaded.seasons.isNotEmpty()) {
                 val defaultSeason = card.seasonNumber
                     ?.takeIf { sn -> loaded.seasons.any { it.seasonNumber == sn } }
@@ -727,6 +737,9 @@ private fun MainActivity.TvExperience(
             status = browseStatus,
             visible = detailStack.isEmpty() && playing == null && sourcePicker == null,
             recentSearches = settings.recentSearches,
+            dnsMode = settings.dnsMode,
+            traktConnected = traktConnected,
+            resolveLogo = { kind, id -> tmdb.logoUrl(kind, id) },
             onSection = { destination ->
                 resolveJob?.cancel()
                 notice = ""
@@ -762,6 +775,7 @@ private fun MainActivity.TvExperience(
             TvDetailsScreen(
                 fallbackCard = card,
                 details = activeDetails,
+                logoUrl = activeDetailsLogo,
                 loadingDetails = detailsLoading,
                 episodes = seasonEpisodesMap[selectedSeason].orEmpty(),
                 selectedSeason = selectedSeason,
@@ -804,6 +818,13 @@ private fun MainActivity.TvExperience(
                         fromStart = false,
                         openPickerImmediately = true
                     )
+                },
+                onWatchTrailer = { trailer ->
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trailer.watchUrl)))
+                    }.onFailure {
+                        detailNotice = "Kein YouTube-Player auf diesem Gerät gefunden."
+                    }
                 },
                 onToggleWatchlist = { item -> sync.toggleWatchlist(item) },
                 onRemoveProgress = { item -> sync.removeProgress(item) },
