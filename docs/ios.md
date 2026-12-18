@@ -61,4 +61,4 @@ cd ios
 bash build.sh
 ```
 
-XcodeGen erzeugt das Xcode-Projekt aus [project.yml](../ios/project.yml). Der Build lädt SwiftSoup und das Google Cast SDK per Swift Package Manager. Das Skript erstellt die unsignierte Geräte-App, prüft das IPA-Archiv und startet die Simulator-Tests auf beiden Gerätefamilien. Der [Workflow](../.github/workflows/ios.yml) liefert die IPA nach erfolgreicher Prüfung als GitHub-Artefakt aus.
+XcodeGen erzeugt das Xcode-Projekt aus [project.yml](../ios/project.yml). Der Build lädt SwiftSoup und das Google Cast SDK per Swift Package Manager. Das Skript erstellt die unsignierte Geräte-App, prüft das IPA-Archiv und startet die Simulator-Tests auf beiden Gerätefamilien. Der [Workflow](../.github/workflows/ios.yml) lädt die IPA nach der Archivprüfung hoch. Verwende für die Installation die grün markierten Läufe, bei denen auch beide Simulatorprüfungen erfolgreich waren.

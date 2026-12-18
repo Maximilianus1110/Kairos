@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-app-${{ github.ref }}
+  group: ios-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -40,11 +40,11 @@ jobs:
         run: |
           xcodebuild -version
           ./gradlew -p ios/core jvmTest linkDebugFrameworkIosSimulatorArm64 linkDebugFrameworkIosArm64
-      - name: Build and test Kairos
+      - name: Build and verify unsigned iPad and iPhone IPA
         working-directory: ios
         run: |
           brew install xcodegen
-          bash build.sh
+          bash build.sh package
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
       - uses: actions/upload-artifact@v6
@@ -52,6 +52,12 @@ jobs:
           name: Kairos-iOS
           path: ios/build/Kairos-iOS.ipa
           if-no-files-found: error
+      - name: Run iPhone simulator tests
+        timeout-minutes: 14
+        run: bash ios/build.sh iPhone
+      - name: Run iPad simulator tests
+        timeout-minutes: 14
+        run: bash ios/build.sh iPad
       - uses: actions/upload-artifact@v6
         with:
           name: Simulator-Screenshots
