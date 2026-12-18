@@ -4,6 +4,7 @@ import de.kairos.tv.*
 
 // Keep Kotlin generics and nullable numbers out of the Swift-facing API.
 object AppleRules {
+    fun netzkino(path: String) = Netzkino.streamUrl(MediaId("netzkino", path))
     fun queries(title: String, original: String) = StreamMatcher.searchQueries(title, original).take(2)
 
     fun matches(title: String, original: String, year: String, imdb: String,

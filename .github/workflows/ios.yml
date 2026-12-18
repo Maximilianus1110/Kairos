@@ -25,11 +25,18 @@ jobs:
         with:
           path: ~/.konan
           key: konan-${{ runner.arch }}-${{ hashFiles('ios/core/build.gradle.kts') }}
+      - uses: actions/cache@v4
+        id: frameworks
+        with:
+          path: ios/core/build/bin
+          key: kairos-core-${{ runner.arch }}-${{ hashFiles('ios/core/**/*.kt', 'ios/core/*.kts', 'shared/src/commonMain/**/*.kt', 'engine/src/commonMain/**/*.kt') }}
       - name: Shared logic and iOS frameworks
+        if: steps.frameworks.outputs.cache-hit != 'true'
         run: |
           xcodebuild -version
           ./gradlew -p ios/core jvmTest linkDebugFrameworkIosSimulatorArm64 linkDebugFrameworkIosArm64
       - name: Build and test Kairos
+        if: hashFiles('ios/project.yml') != ''
         working-directory: ios
         run: |
           brew install xcodegen
@@ -37,6 +44,7 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
       - uses: actions/upload-artifact@v4
+        if: hashFiles('ios/project.yml') != ''
         with:
           name: Kairos-iOS
           path: ios/build/Kairos-iOS.ipa
