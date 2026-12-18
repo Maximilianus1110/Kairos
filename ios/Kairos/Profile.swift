@@ -20,7 +20,9 @@ struct Profile: View {
                 } label: {
                     LabeledContent("Trakt", value: library.connected ? "Verbunden" : "Verbinden")
                 }
+                #if !SWIFT_PACKAGE
                 NavigationLink("Kairos TV einrichten") { TVSetup() }
+                #endif
             }
             Section("Wiedergabe") {
                 Toggle("Nächste Folge automatisch starten", isOn: $autoplay)

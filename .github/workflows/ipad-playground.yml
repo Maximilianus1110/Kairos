@@ -1,0 +1,30 @@
+name: Kairos iPad Playground
+on:
+  push:
+    branches: [feature/ios-ipados, dev, main]
+    paths: ['ios/Kairos/**', 'ios/Playground/**', '.github/workflows/ipad-playground.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playground:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Package Swift Playground
+        run: bash ios/Playground/package.sh
+      - name: Compile the unpacked project for iPad
+        working-directory: ios/build
+        run: |
+          unzip -q Kairos-iPad.zip
+          cd Kairos.swiftpm
+          xcodebuild -list
+          xcodebuild -scheme Kairos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Kairos-iPad
+          path: ios/build/Kairos-iPad.zip
+          if-no-files-found: error

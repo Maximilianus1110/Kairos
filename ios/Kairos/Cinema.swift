@@ -1,5 +1,7 @@
 import AVKit
+#if !SWIFT_PACKAGE
 import GoogleCast
+#endif
 import MediaPlayer
 import SwiftUI
 
@@ -29,6 +31,7 @@ private struct AirPlay: UIViewRepresentable {
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
+#if !SWIFT_PACKAGE
 private struct CastButton: UIViewRepresentable {
     func makeUIView(context: Context) -> GCKUICastButton {
         let button = GCKUICastButton(frame: CGRect(x: 0, y: 0, width: 36, height: 36))
@@ -37,6 +40,7 @@ private struct CastButton: UIViewRepresentable {
     }
     func updateUIView(_ uiView: GCKUICastButton, context: Context) {}
 }
+#endif
 private struct Volume: UIViewRepresentable {
     let slider: MPVolumeView
     func makeUIView(context: Context) -> MPVolumeView { slider }
@@ -114,7 +118,9 @@ struct Cinema: View {
             ) {
                 PlaybackChoices(session: session, search: session.search)
             }
+            #if !SWIFT_PACKAGE
             .sheet(isPresented: $tv) { TVPicker(session: session) }
+            #endif
             .alert("Wiedergabe", isPresented: Binding(get: { !message.isEmpty }, set: { _ in message = "" })) {
                 Button("OK") {}
             } message: {
@@ -135,6 +141,7 @@ struct Cinema: View {
                 }.accessibilityLabel("Schließen")
                 Text(session.record.title.name).font(.fig(17, true)).lineLimit(1)
                 Spacer()
+                #if !SWIFT_PACKAGE
                 if let pip = session.pip {
                     Button {
                         pip.startPictureInPicture()
@@ -142,11 +149,16 @@ struct Cinema: View {
                         Image(systemName: "pip.enter")
                     }
                 }
+                #endif
                 AirPlay().frame(width: 32, height: 36)
+                #if !SWIFT_PACKAGE
                 CastButton().frame(width: 32, height: 36)
+                #endif
                 Menu {
+                    #if !SWIFT_PACKAGE
                     Button("Kairos TV") { tv = true }
                     Button("An verbundenen Chromecast senden") { Task { await cast() } }
+                    #endif
                     Button("Quellen") { session.picking = true }
                     Menu("Tempo") {
                         ForEach([0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { value in
@@ -240,6 +252,7 @@ struct Cinema: View {
     func time(_ seconds: Double) -> String {
         String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
     }
+    #if !SWIFT_PACKAGE
     func cast() async {
         let context = GCKCastContext.sharedInstance()
         guard let source = session.current, let client = context.sessionManager.currentCastSession?.remoteMediaClient
@@ -263,6 +276,7 @@ struct Cinema: View {
             context.presentDefaultExpandedMediaControls()
         } catch { message = error.localizedDescription }
     }
+    #endif
 }
 private struct PlaybackChoices: View {
     @ObservedObject var session: Playback

@@ -1,4 +1,7 @@
+import CoreText
+#if !SWIFT_PACKAGE
 import GoogleCast
+#endif
 import SwiftUI
 
 @main
@@ -7,9 +10,17 @@ struct KairosApp: App {
     @Environment(\.scenePhase) private var phase
     init() {
         (ResolverDNS(rawValue: UserDefaults.standard.string(forKey: "dns") ?? "") ?? .cloudflare).apply()
+        #if SWIFT_PACKAGE
+        for font in ["figtree_regular", "figtree_bold"] {
+            if let url = Bundle.module.url(forResource: font, withExtension: "ttf") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+        #else
         let discovery = GCKDiscoveryCriteria(applicationID: kGCKDefaultMediaReceiverApplicationID)
         GCKCastContext.setSharedInstanceWith(GCKCastOptions(discoveryCriteria: discovery))
         GCKCastContext.sharedInstance().useDefaultExpandedMediaControls = true
+        #endif
     }
     var body: some Scene {
         WindowGroup {
@@ -49,10 +60,17 @@ extension Font {
         .custom(bold ? "Figtree-Bold" : "Figtree-Regular", size: size, relativeTo: .body)
     }
 }
+private var kairosMark: Image {
+    #if SWIFT_PACKAGE
+    Image("KairosMark", bundle: .module)
+    #else
+    Image("KairosMark")
+    #endif
+}
 struct Brand: View {
     var body: some View {
         HStack(spacing: 8) {
-            Image("KairosMark").resizable().frame(width: 28, height: 28)
+            kairosMark.resizable().frame(width: 28, height: 28)
             Text("Kairos").font(.fig(21, true)).tracking(0.4)
         }.foregroundStyle(.white)
     }
@@ -90,7 +108,7 @@ struct Artwork: View {
                 } else {
                     ZStack {
                         Color.raised
-                        Image("KairosMark").opacity(0.35)
+                        kairosMark.opacity(0.35)
                     }
                 }
             }.frame(width: proxy.size.width, height: proxy.size.height).clipped()

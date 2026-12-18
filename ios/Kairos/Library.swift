@@ -1,7 +1,18 @@
+#if !SWIFT_PACKAGE
 import KairosCore
+#endif
 import Security
 import SwiftUI
 
+#if SWIFT_PACKAGE
+// The app preview runs inside Swift Playground. Keep its credentials in memory.
+enum Vault {
+    private static let lock = NSLock()
+    private static var values: [String: String] = [:]
+    static func get(_ id: String) -> String { lock.withLock { values[id] ?? "" } }
+    static func save(_ value: String, as id: String) throws { lock.withLock { values[id] = value } }
+}
+#else
 enum Vault {
     static func query(_ id: String) -> [String: Any] {
         [
@@ -36,6 +47,7 @@ enum Vault {
         guard status == errSecSuccess else { throw Failure("Schlüsselbund nicht verfügbar (\(status)).") }
     }
 }
+#endif
 
 struct Record: Identifiable, Codable, Hashable {
     let title: Title

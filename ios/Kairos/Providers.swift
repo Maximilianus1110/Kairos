@@ -1,5 +1,7 @@
 import Foundation
+#if !SWIFT_PACKAGE
 import KairosCore
+#endif
 import SwiftSoup
 
 struct Source: Identifiable, Hashable {
