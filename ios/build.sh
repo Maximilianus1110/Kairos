@@ -17,7 +17,7 @@ package_app() {
     test -x "$app/Kairos"
     plutil -lint "$app/Info.plist"
     test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = '17.0'
-    lipo -verify_arch arm64 "$app/Kairos"
+    lipo "$app/Kairos" -verify_arch arm64
     (cd "$stage" && ditto -c -k --keepParent Payload Kairos-iOS.ipa && unzip -tq Kairos-iOS.ipa)
     mv "$stage/Kairos-iOS.ipa" build/Kairos-iOS.ipa
     shasum -a 256 build/Kairos-iOS.ipa
