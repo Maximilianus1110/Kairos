@@ -67,13 +67,18 @@ internal suspend fun requestSite(
                     it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
                     it.hostAddress.startsWith("fc", true) || it.hostAddress.startsWith("fd", true)
             })
+            val browserSession = KairosBrowserCookies.forHost(uri.host)
             val reqBuilder = Request.Builder()
                 .url(address)
-                .header("User-Agent", PLAYER_AGENT)
+                .header("User-Agent", browserSession?.userAgent ?: PLAYER_AGENT)
                 .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
             if (referer != null) reqBuilder.header("Referer", referer)
-            cookies?.get(uri, emptyMap())?.forEach { (key, values) ->
-                values.forEach { reqBuilder.addHeader(key, it) }
+            val sessionCookieValues = cookies?.get(uri, emptyMap())
+                ?.filterKeys { it.equals("Cookie", ignoreCase = true) }
+                ?.values?.flatten().orEmpty()
+            val mergedCookie = KairosBrowserCookies.mergeCookieHeader(sessionCookieValues, browserSession?.cookieHeader)
+            if (!mergedCookie.isNullOrBlank()) {
+                reqBuilder.header("Cookie", mergedCookie)
             }
             if (activePayload != null || activeForm != null) {
                 val mediaType = (if (activeForm == null) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=UTF-8")
@@ -197,7 +202,8 @@ internal class WebPlayer(
     private data class EmbedOutcome(
         val streams: List<ResolvedStream> = emptyList(),
         val gate: StreamGateReason? = null,
-        val hosterLabel: String? = null
+        val hosterLabel: String? = null,
+        val blockedUrl: String? = null
     )
 
     suspend fun sources(embeds: List<Embed>): List<ResolvedStream> =
@@ -220,7 +226,11 @@ internal class WebPlayer(
                     throw e
                 } catch (e: SiteHttpException) {
                     val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
-                    EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+                    EmbedOutcome(
+                        gate = gate,
+                        hosterLabel = embed.label.takeIf { gate != null },
+                        blockedUrl = e.url.takeIf { gate != null }
+                    )
                 } catch (_: Exception) {
                     EmbedOutcome()
                 }
@@ -240,11 +250,14 @@ internal class WebPlayer(
         } else {
             StreamGateReason.CAPTCHA_REQUIRED
         }
-        val hosters = gated.mapNotNull { it.hosterLabel?.takeIf(String::isNotBlank) }.distinct()
+        val matching = gated.filter { it.gate == primaryGate }
+        val hosters = matching.mapNotNull { it.hosterLabel?.takeIf(String::isNotBlank) }.distinct()
+        val blockedUrl = matching.firstNotNullOfOrNull { it.blockedUrl }
         StreamResolutionResult(
             streams = emptyList(),
             blockedBy = primaryGate,
-            blockedHosters = hosters
+            blockedHosters = hosters,
+            blockedUrl = blockedUrl
         )
     }
 
@@ -280,14 +293,22 @@ internal class WebPlayer(
                 catch (e: CancellationException) { throw e }
                 catch (e: SiteHttpException) {
                     val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
-                    EmbedOutcome(gate = gate, hosterLabel = it.label.takeIf { gate != null })
+                    EmbedOutcome(
+                        gate = gate,
+                        hosterLabel = it.label.takeIf { gate != null },
+                        blockedUrl = e.url.takeIf { gate != null }
+                    )
                 }
                 catch (_: Exception) { EmbedOutcome() }
             }
             val streams = nestedOutcomes.flatMap { it.streams }
             if (streams.isNotEmpty()) return EmbedOutcome(streams)
-            val gate = nestedOutcomes.firstNotNullOfOrNull { it.gate }
-            return EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+            val gated = nestedOutcomes.firstOrNull { it.gate != null }
+            return EmbedOutcome(
+                gate = gated?.gate,
+                hosterLabel = embed.label.takeIf { gated != null },
+                blockedUrl = gated?.blockedUrl
+            )
         }
         val redirected = streamixStream(response.url, embed.label)
         if (redirected != null) return EmbedOutcome(listOf(redirected))
@@ -306,7 +327,11 @@ internal class WebPlayer(
 
         val pageGate = detectStreamGate(response.url, 200, response.body, supportsAccountLogin)
         if (depth >= 2) {
-            return EmbedOutcome(gate = pageGate, hosterLabel = embed.label.takeIf { pageGate != null })
+            return EmbedOutcome(
+                gate = pageGate,
+                hosterLabel = embed.label.takeIf { pageGate != null },
+                blockedUrl = response.url.takeIf { pageGate != null }
+            )
         }
 
         val nested = markup.select("iframe[allowfullscreen][src], iframe[data-src], #player-embed iframe[src]")
@@ -316,21 +341,34 @@ internal class WebPlayer(
             .filter { it != response.url && !isTrailer(it) && "/ad" !in URI(it).path }
             .distinct().take(2)
         if (frames.isEmpty()) {
-            return EmbedOutcome(gate = pageGate, hosterLabel = embed.label.takeIf { pageGate != null })
+            return EmbedOutcome(
+                gate = pageGate,
+                hosterLabel = embed.label.takeIf { pageGate != null },
+                blockedUrl = response.url.takeIf { pageGate != null }
+            )
         }
         val childOutcomes = frames.map {
             try { resolveOutcome(Embed(it, embed.label, response.url), depth + 1, activeFetch, supportsAccountLogin) }
             catch (e: CancellationException) { throw e }
             catch (e: SiteHttpException) {
                 val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
-                EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+                EmbedOutcome(
+                    gate = gate,
+                    hosterLabel = embed.label.takeIf { gate != null },
+                    blockedUrl = e.url.takeIf { gate != null }
+                )
             }
             catch (_: Exception) { EmbedOutcome() }
         }
         val childStreams = childOutcomes.flatMap { it.streams }
         if (childStreams.isNotEmpty()) return EmbedOutcome(childStreams)
-        val childGate = childOutcomes.firstNotNullOfOrNull { it.gate } ?: pageGate
-        return EmbedOutcome(gate = childGate, hosterLabel = embed.label.takeIf { childGate != null })
+        val childGated = childOutcomes.firstOrNull { it.gate != null }
+        val finalGate = childGated?.gate ?: pageGate
+        return EmbedOutcome(
+            gate = finalGate,
+            hosterLabel = embed.label.takeIf { finalGate != null },
+            blockedUrl = childGated?.blockedUrl ?: response.url.takeIf { finalGate != null }
+        )
     }
 
     // Public player APIs from the Streamix and FireStream ResolveURL adapters (GPLv3).

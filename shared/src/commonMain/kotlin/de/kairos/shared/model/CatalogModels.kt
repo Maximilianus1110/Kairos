@@ -274,19 +274,21 @@ data class ProviderCheckResult(
     val streamCount: Int = 0,
     val detail: String? = null,
     val blockedHosters: List<String> = emptyList(),
-    val supportsAccountLogin: Boolean = false
+    val supportsAccountLogin: Boolean = false,
+    val blockedUrl: String? = null
 )
 
 /**
  * Wird ausschließlich gesetzt, wenn alle Anbieter geprüft wurden, kein freier Hoster
- * aufgelöst werden konnte und als letzter möglicher Weg nur noch Login- oder CAPTCHA-geschützte Hoster vorliegen.
+ * aufgelöst werden konnte und als letzter möglicher Weg nur noch Login- oder CAPTCHA-/Anti-Bot-geschützte Hoster vorliegen.
  */
 data class FallbackStreamGate(
     val reason: de.kairos.tv.StreamGateReason,
     val providerIds: List<String>,
     val providerNames: List<String>,
     val hosters: List<String> = emptyList(),
-    val supportsAccountLogin: Boolean = false
+    val supportsAccountLogin: Boolean = false,
+    val verificationUrl: String? = null
 ) {
     fun userMessage(): String {
         val providersText = providerNames.distinct().joinToString(", ")
@@ -296,11 +298,7 @@ data class FallbackStreamGate(
             de.kairos.tv.StreamGateReason.LOGIN_REQUIRED ->
                 "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix benötigt einen Account-Login in den Einstellungen."
             de.kairos.tv.StreamGateReason.CAPTCHA_REQUIRED ->
-                if (supportsAccountLogin) {
-                    "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix verlangt ein CAPTCHA – ein Account-Login in den Einstellungen kann helfen."
-                } else {
-                    "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix verlangt ein CAPTCHA bzw. Bot-Schutz."
-                }
+                "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix verlangt eine Browser- bzw. CAPTCHA-Prüfung (Anti-Bot-Schutz)."
         }
     }
 }

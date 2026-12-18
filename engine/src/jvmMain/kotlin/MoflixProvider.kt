@@ -98,16 +98,20 @@ internal class MoflixProvider(private val fetch: SiteFetch, private val player: 
 
     override suspend fun resolve(id: MediaId) = streams(id).firstOrNull()?.url
 
-    override suspend fun streams(id: MediaId): List<ResolvedStream> {
-        if (id.provider != this.id) return emptyList()
+    override suspend fun streams(id: MediaId): List<ResolvedStream> = resolveStreams(id).streams
+
+    override suspend fun resolveStreams(id: MediaId): StreamResolutionResult {
+        if (id.provider != this.id) return StreamResolutionResult(emptyList())
         val parts = id.value.split('/')
-        if (parts.size !in setOf(1, 3) || parts.any { it.toIntOrNull()?.let { n -> n < 0 } != false }) return emptyList()
+        if (parts.size !in setOf(1, 3) || parts.any { it.toIntOrNull()?.let { n -> n < 0 } != false }) {
+            return StreamResolutionResult(emptyList())
+        }
         val path = if (parts.size == 1) "/api/v1/titles/${parts[0]}"
             else "/api/v1/titles/${parts[0]}/seasons/${parts[1]}/episodes/${parts[2]}"
         val result = json("$BASE$path?load=videos,primaryVideo").obj(if (parts.size == 1) "title" else "episode")
-            ?: return emptyList()
+            ?: return StreamResolutionResult(emptyList())
         val videos = result.objects("videos") + listOfNotNull(result.obj("primary_video"))
-        return player.sources(videos.mapNotNull { item ->
+        return player.sourcesDetailed(videos.mapNotNull { item ->
             val url = webAddress(BASE, item.string("src"))?.takeUnless(::isTrailer) ?: return@mapNotNull null
             Embed(url, item.string("name").ifBlank { URI(url).host }, "$BASE/")
         })

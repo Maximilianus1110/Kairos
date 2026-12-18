@@ -207,4 +207,56 @@ class XStreamSitesTest {
         assertEquals(2, loginCalls)
         KairosProviderAccounts.clearAll()
     }
+
+    @Test
+    fun filmpalastDeduplicatesSeriesEpisodesAndUsesDirectSlugFallback() = runBlocking {
+        val parser: SiteFetch = { address, _ ->
+            when {
+                "/search/title/Breaking" in address -> SiteResponse(
+                    address,
+                    """
+                    <article>
+                      <a href="//filmpalast.to/stream/breaking-bad-s04e13" class="rb" title="Breaking Bad S04E13">Breaking Bad S04E13</a>
+                    </article>
+                    <article>
+                      <a href="//filmpalast.to/stream/breaking-bad-s04e12" class="rb" title="Breaking Bad S04E12">Breaking Bad S04E12</a>
+                    </article>
+                    """
+                )
+                "/search/title/Stranger" in address -> SiteResponse(address, "<html><body></body></html>")
+                address.endsWith("/stream/stranger-things-s01e01") -> SiteResponse(
+                    address,
+                    """<html><body><h2 class="rb">Stranger Things S01E01</h2></body></html>"""
+                )
+                else -> throw SiteHttpException(404, address, "")
+            }
+        }
+        val provider = xStreamSites(parser, WebPlayer(parser)).first { it.id == "filmpalast" }
+
+        val bb = provider.searchSeries("Breaking Bad")
+        assertEquals(1, bb.size)
+        assertEquals("Breaking Bad", bb.single().title)
+        assertEquals("/stream/breaking-bad-s04e13", bb.single().id.value)
+
+        val st = provider.searchSeries("Stranger Things")
+        assertEquals(1, st.size)
+        assertEquals("Stranger Things", st.single().title)
+        assertEquals("/stream/stranger-things-s01e01", st.single().id.value)
+    }
+
+    @Test
+    fun browserCookiesNormalizeHostsAndMergeWithoutDuplicates() {
+        KairosBrowserCookies.clear()
+        KairosBrowserCookies.save("https://www.serienstream.to/r?t=abc", "__ddg1_=abc; __ddg2_=xyz", "Custom-UA/1.0")
+        val snap = KairosBrowserCookies.forHost("sub.serienstream.to")
+        assertEquals("Custom-UA/1.0", snap?.userAgent)
+        assertEquals("__ddg1_=abc; __ddg2_=xyz", snap?.cookieHeader)
+
+        val merged = KairosBrowserCookies.mergeCookieHeader(
+            listOf("laravel_session=s1; __ddg1_=old"),
+            snap?.cookieHeader
+        )
+        assertEquals("laravel_session=s1; __ddg1_=abc; __ddg2_=xyz", merged)
+        KairosBrowserCookies.clear()
+    }
 }

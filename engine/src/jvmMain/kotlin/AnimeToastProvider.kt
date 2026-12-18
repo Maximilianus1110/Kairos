@@ -56,9 +56,12 @@ internal class AnimeToastProvider(private val fetch: SiteFetch, private val play
 
     override suspend fun resolve(id: MediaId) = streams(id).firstOrNull()?.url
 
-    override suspend fun streams(id: MediaId): List<ResolvedStream> = supervisorScope {
-        val page = page(id) ?: return@supervisorScope emptyList()
-        val number = URI(page).rawQuery?.removePrefix("episode=")?.toIntOrNull() ?: return@supervisorScope emptyList()
+    override suspend fun streams(id: MediaId): List<ResolvedStream> = resolveStreams(id).streams
+
+    override suspend fun resolveStreams(id: MediaId): StreamResolutionResult = supervisorScope {
+        val page = page(id) ?: return@supervisorScope StreamResolutionResult(emptyList())
+        val number = URI(page).rawQuery?.removePrefix("episode=")?.toIntOrNull()
+            ?: return@supervisorScope StreamResolutionResult(emptyList())
         val show = page.substringBefore('?')
         val doc = fetch(show, BASE).document()
         val ajax = ajaxData(doc)
@@ -82,7 +85,7 @@ internal class AnimeToastProvider(private val fetch: SiteFetch, private val play
                 catch (_: Exception) { null }
             } }.awaitAll().filterNotNull()
         }
-        player.sources(embeds)
+        player.sourcesDetailed(embeds)
     }
 
     private fun episodeLinks(doc: Document, page: String) = doc.select("a.multilink-btn[href]")

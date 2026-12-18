@@ -9,6 +9,7 @@ import de.kairos.tv.ProviderDescriptor
 import de.kairos.tv.StreamGateReason
 import de.kairos.tv.StreamProvider
 import de.kairos.tv.StreamResolutionResult
+import de.kairos.tv.detectGateFromThrowable
 import de.kairos.tv.localProviders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -217,12 +218,7 @@ class KairosStreamResolver(
         }
 
         if (!anySucceeded && lastError != null) {
-            return ProviderCheckResult(
-                providerId = provider.id,
-                providerName = provider.name,
-                outcome = ProviderCheckOutcome.UNREACHABLE,
-                detail = classifyError(lastError!!)
-            )
+            return searchFailureResult(provider, lastError!!)
         }
 
         val matched = StreamMatcher.matchMovies(title, originalTitle, year, imdbId, rawCandidates).take(2)
@@ -230,12 +226,14 @@ class KairosStreamResolver(
             return ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
-                outcome = ProviderCheckOutcome.NO_MATCH
+                outcome = ProviderCheckOutcome.NO_MATCH,
+                supportsAccountLogin = provider.supportsAccountLogin
             )
         }
 
         var totalStreams = 0
         var detectedGate: StreamGateReason? = null
+        var detectedUrl: String? = null
         val blockedHosters = mutableSetOf<String>()
         supervisorScope {
             matched.map { movie ->
@@ -250,6 +248,9 @@ class KairosStreamResolver(
                     if (resolution.streams.isEmpty() && resolution.blockedBy != null) {
                         if (detectedGate == null || resolution.blockedBy == StreamGateReason.LOGIN_REQUIRED) {
                             detectedGate = resolution.blockedBy
+                            if (resolution.blockedUrl != null) detectedUrl = resolution.blockedUrl
+                        } else if (detectedUrl == null && resolution.blockedUrl != null) {
+                            detectedUrl = resolution.blockedUrl
                         }
                         blockedHosters.addAll(resolution.blockedHosters)
                     }
@@ -288,15 +289,17 @@ class KairosStreamResolver(
                 outcome = ProviderCheckOutcome.LOGIN_REQUIRED,
                 detail = "Login erforderlich",
                 blockedHosters = blockedHosters.toList(),
-                supportsAccountLogin = provider.supportsAccountLogin
+                supportsAccountLogin = provider.supportsAccountLogin,
+                blockedUrl = detectedUrl
             )
             detectedGate == StreamGateReason.CAPTCHA_REQUIRED -> ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.CAPTCHA_REQUIRED,
-                detail = "CAPTCHA / Bot-Schutz erforderlich",
+                detail = "Browser-/CAPTCHA-Prüfung erforderlich",
                 blockedHosters = blockedHosters.toList(),
-                supportsAccountLogin = provider.supportsAccountLogin
+                supportsAccountLogin = provider.supportsAccountLogin,
+                blockedUrl = detectedUrl
             )
             else -> ProviderCheckResult(
                 providerId = provider.id,
@@ -343,13 +346,7 @@ class KairosStreamResolver(
         }
 
         if (!anySucceeded && lastError != null) {
-            return ProviderCheckResult(
-                providerId = provider.id,
-                providerName = provider.name,
-                outcome = ProviderCheckOutcome.UNREACHABLE,
-                detail = classifyError(lastError!!),
-                supportsAccountLogin = provider.supportsAccountLogin
-            )
+            return searchFailureResult(provider, lastError!!)
         }
 
         val matchedSeries = StreamMatcher.matchSeries(
@@ -367,6 +364,7 @@ class KairosStreamResolver(
         var totalStreams = 0
         var matchedEpisodeCount = 0
         var detectedGate: StreamGateReason? = null
+        var detectedUrl: String? = null
         val blockedHosters = mutableSetOf<String>()
         supervisorScope {
             matchedSeries.map { series ->
@@ -390,6 +388,9 @@ class KairosStreamResolver(
                     if (resolution.streams.isEmpty() && resolution.blockedBy != null) {
                         if (detectedGate == null || resolution.blockedBy == StreamGateReason.LOGIN_REQUIRED) {
                             detectedGate = resolution.blockedBy
+                            if (resolution.blockedUrl != null) detectedUrl = resolution.blockedUrl
+                        } else if (detectedUrl == null && resolution.blockedUrl != null) {
+                            detectedUrl = resolution.blockedUrl
                         }
                         blockedHosters.addAll(resolution.blockedHosters)
                     }
@@ -428,15 +429,17 @@ class KairosStreamResolver(
                 outcome = ProviderCheckOutcome.LOGIN_REQUIRED,
                 detail = "Login erforderlich",
                 blockedHosters = blockedHosters.toList(),
-                supportsAccountLogin = provider.supportsAccountLogin
+                supportsAccountLogin = provider.supportsAccountLogin,
+                blockedUrl = detectedUrl
             )
             detectedGate == StreamGateReason.CAPTCHA_REQUIRED -> ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.CAPTCHA_REQUIRED,
-                detail = "CAPTCHA / Bot-Schutz erforderlich",
+                detail = "Browser-/CAPTCHA-Prüfung erforderlich",
                 blockedHosters = blockedHosters.toList(),
-                supportsAccountLogin = provider.supportsAccountLogin
+                supportsAccountLogin = provider.supportsAccountLogin,
+                blockedUrl = detectedUrl
             )
             matchedEpisodeCount > 0 -> ProviderCheckResult(
                 providerId = provider.id,
@@ -455,18 +458,52 @@ class KairosStreamResolver(
         }
     }
 
+    private fun searchFailureResult(provider: StreamProvider, error: Throwable): ProviderCheckResult {
+        val gate = detectGateFromThrowable(error, provider.supportsAccountLogin)
+        if (gate != null) {
+            val (reason, url) = gate
+            return ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = if (reason == StreamGateReason.LOGIN_REQUIRED) {
+                    ProviderCheckOutcome.LOGIN_REQUIRED
+                } else {
+                    ProviderCheckOutcome.CAPTCHA_REQUIRED
+                },
+                detail = if (reason == StreamGateReason.LOGIN_REQUIRED) {
+                    "Login erforderlich"
+                } else {
+                    "Browser-/CAPTCHA-Prüfung erforderlich"
+                },
+                supportsAccountLogin = provider.supportsAccountLogin,
+                blockedUrl = url
+            )
+        }
+        return ProviderCheckResult(
+            providerId = provider.id,
+            providerName = provider.name,
+            outcome = ProviderCheckOutcome.UNREACHABLE,
+            detail = classifyError(error),
+            supportsAccountLogin = provider.supportsAccountLogin
+        )
+    }
+
     private fun buildFallbackGate(results: List<ProviderCheckResult>): FallbackStreamGate? {
         val loginBlocked = results.filter { it.outcome == ProviderCheckOutcome.LOGIN_REQUIRED }
         val captchaBlocked = results.filter { it.outcome == ProviderCheckOutcome.CAPTCHA_REQUIRED }
         val relevant = if (loginBlocked.isNotEmpty()) loginBlocked else captchaBlocked
         if (relevant.isEmpty()) return null
         val reason = if (loginBlocked.isNotEmpty()) StreamGateReason.LOGIN_REQUIRED else StreamGateReason.CAPTCHA_REQUIRED
+        // Bevorzuge Anbieter, bei denen bereits konkrete Hoster (Episode gefunden!) blockiert sind, vor Suchseiten-Blocks.
+        val preferred = relevant.firstOrNull { it.blockedHosters.isNotEmpty() && !it.blockedUrl.isNullOrBlank() }
+            ?: relevant.firstOrNull { !it.blockedUrl.isNullOrBlank() }
         return FallbackStreamGate(
             reason = reason,
             providerIds = relevant.map { it.providerId }.distinct(),
             providerNames = relevant.map { it.providerName }.distinct(),
             hosters = relevant.flatMap { it.blockedHosters }.distinct(),
-            supportsAccountLogin = relevant.any { it.supportsAccountLogin }
+            supportsAccountLogin = relevant.any { it.supportsAccountLogin },
+            verificationUrl = preferred?.blockedUrl
         )
     }
 
