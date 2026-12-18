@@ -9,439 +9,795 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import de.kairos.shared.catalog.IntroDbClient
+import de.kairos.shared.catalog.TmdbClient
+import de.kairos.shared.model.*
+import de.kairos.shared.player.PlayerFormatters
+import de.kairos.shared.storage.KairosPreferences
+import de.kairos.shared.stream.KairosStreamResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val streams = localStreamService()
+        val prefs = KairosPreferences(applicationContext, BuildConfig.DEV_TMDB_TOKEN)
         val sync = AndroidSyncRepository.get(applicationContext)
-        val metadata = TvMetadata(applicationContext)
-        val settings = TvSettings(applicationContext)
-        setContent { TvExperience(streams, sync, metadata, settings) }
+        val tmdb = TmdbClient(tokenProvider = prefs::effectiveTmdbToken)
+        val resolver = KairosStreamResolver()
+        val introDb = IntroDbClient()
+        setContent {
+            TvExperience(
+                prefs = prefs,
+                sync = sync,
+                tmdb = tmdb,
+                resolver = resolver,
+                introDb = introDb
+            )
+        }
     }
 }
 
-private data class TvPlayback(
-    val session: Int,
-    val entry: TvEntry,
+private data class TvPlaybackSession(
+    val sessionId: Int,
+    val title: String,
+    val libraryItem: LibraryItem,
     val sources: List<PlaybackSource>,
     val resume: LibraryProgress?,
-    val parent: TvEntry?,
-    val next: TvEntry?,
-    val following: List<TvEntry>
+    val details: TmdbDetails,
+    val episode: TmdbEpisode?,
+    val seasonEpisodes: List<TmdbEpisode>
 )
 
-private fun TvEntry.isMovie() = item.mediaType == "movie"
-private fun TvEntry.isSeries() = item.mediaType == "series"
-private fun TvEntry.isEpisode() = item.mediaType == "episode"
+private data class TvSourcePickerState(
+    val title: String,
+    val subtitle: String,
+    val libraryItem: LibraryItem,
+    val details: TmdbDetails,
+    val episode: TmdbEpisode?,
+    val seasonEpisodes: List<TmdbEpisode>,
+    val fromStart: Boolean,
+    val update: SourceResolutionUpdate
+)
+
+private data class CatalogBuckets(
+    val popularMovies: List<TmdbItem> = emptyList(),
+    val nowPlayingMovies: List<TmdbItem> = emptyList(),
+    val topRatedMovies: List<TmdbItem> = emptyList(),
+    val popularSeries: List<TmdbItem> = emptyList(),
+    val onTheAirSeries: List<TmdbItem> = emptyList(),
+    val topRatedSeries: List<TmdbItem> = emptyList(),
+    val anime: List<TmdbItem> = emptyList(),
+    val docs: List<TmdbItem> = emptyList()
+)
+
+private fun HomeSectionId.genreId(): Int? = when (this) {
+    HomeSectionId.ACTION -> 28
+    HomeSectionId.SCIFI -> 878
+    HomeSectionId.COMEDY -> 35
+    HomeSectionId.THRILLER -> 53
+    HomeSectionId.HORROR -> 27
+    HomeSectionId.DRAMA -> 18
+    HomeSectionId.FAMILY -> 10751
+    else -> null
+}
 
 @Composable
 private fun MainActivity.TvExperience(
-    streams: StreamService,
+    prefs: KairosPreferences,
     sync: AndroidSyncRepository,
-    metadata: TvMetadata,
-    settings: TvSettings
+    tmdb: TmdbClient,
+    resolver: KairosStreamResolver,
+    introDb: IntroDbClient
 ) {
     val scope = rememberCoroutineScope()
+    val settings by prefs.state.collectAsState()
     val library by sync.library.collectAsState()
-    val connected by sync.traktConnected.collectAsState()
-    var section by rememberSaveable { mutableStateOf(TvSection.HOME) }
-    var selected by remember { mutableStateOf<TvEntry?>(null) }
-    var episodeList by remember { mutableStateOf(emptyList<TvEntry>()) }
-    var playing by remember { mutableStateOf<TvPlayback?>(null) }
-    var preloaded by remember { mutableStateOf<Pair<String, List<PlaybackSource>>?>(null) }
-    var request by remember { mutableStateOf<Job?>(null) }
-    var counter by remember { mutableIntStateOf(0) }
-    var nightMode by remember { mutableStateOf(settings.nightMode) }
-    var autoplay by remember { mutableStateOf(settings.autoPlay) }
-    var filmShelves by remember { mutableStateOf(emptyList<TvShelf>()) }
-    var seriesShelf by remember { mutableStateOf<TvShelf?>(null) }
-    var sourceProblems by remember { mutableStateOf(emptyList<String>()) }
-    var searchResult by remember { mutableStateOf(CatalogResult(emptyList(), emptyList())) }
-    var search by rememberSaveable { mutableStateOf("") }
-    var initialLoading by remember { mutableStateOf(true) }
-    var searchLoading by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf("") }
-    var detailNotice by remember { mutableStateOf("") }
-    var segments by remember { mutableStateOf(emptyList<PlaybackSegment>()) }
-    var nextEntries by remember { mutableStateOf(emptyList<TvEntry>()) }
-    val finishedEpisodes = library.progress.filter {
-        it.seen && it.item.mediaType == "episode" && it.item.seriesTitle != null
-    }.sortedByDescending { it.updatedAtMs }.distinctBy { it.item.seriesId ?: it.item.seriesTitle }
-        .take(8).map { it.item }
+    val traktConnected by sync.traktConnected.collectAsState()
+    val allProviders = remember(resolver) { resolver.availableProviders() }
+    val allProviderIds = remember(allProviders) { allProviders.map { it.id } }
 
-    fun closePlayer() {
-        request?.cancel()
-        playing = null
-        notice = ""
-        detailNotice = ""
+    // Einmalige TMDB-Token-Einrichtung bei Erststart
+    if (!settings.hasEffectiveTmdbToken) {
+        TvSetupScreen(
+            onValidateAndSave = { candidate ->
+                val ok = tmdb.validateToken(candidate)
+                if (ok) {
+                    prefs.saveTmdbToken(candidate)
+                    tmdb.clearCache()
+                }
+                ok
+            }
+        )
+        return
     }
 
-    fun prepare(
-        entry: TvEntry,
-        fromStart: Boolean = false,
-        playlist: List<TvEntry> = emptyList(),
-        parent: TvEntry? = selected?.takeIf { it.isSeries() }
+    var section by rememberSaveable { mutableStateOf(TvSection.HOME) }
+    var catalogVersion by remember { mutableIntStateOf(0) }
+    var catalog by remember { mutableStateOf(CatalogBuckets()) }
+    var genreBuckets by remember { mutableStateOf<Map<Int, List<TmdbItem>>>(emptyMap()) }
+    var catalogLoading by remember { mutableStateOf(true) }
+    var catalogError by remember { mutableStateOf("") }
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<TmdbItem>>(emptyList()) }
+    var searchLoading by remember { mutableStateOf(false) }
+
+    var detailStack by remember { mutableStateOf<List<TvCardItem>>(emptyList()) }
+    val activeCard = detailStack.lastOrNull()
+    var activeDetails by remember { mutableStateOf<TmdbDetails?>(null) }
+    var detailsLoading by remember { mutableStateOf(false) }
+    var selectedSeason by remember { mutableIntStateOf(1) }
+    var seasonEpisodesMap by remember { mutableStateOf<Map<Int, List<TmdbEpisode>>>(emptyMap()) }
+    var seasonLoading by remember { mutableStateOf(false) }
+
+    var notice by remember { mutableStateOf("") }
+    var detailNotice by remember { mutableStateOf("") }
+    var resolveJob by remember { mutableStateOf<Job?>(null) }
+    var sourcePicker by remember { mutableStateOf<TvSourcePickerState?>(null) }
+
+    var playbackCounter by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf<TvPlaybackSession?>(null) }
+    var segments by remember { mutableStateOf<List<PlaybackSegment>>(emptyList()) }
+
+    fun closePlayer() {
+        resolveJob?.cancel()
+        playing = null
+        segments = emptyList()
+        detailNotice = ""
+        notice = ""
+    }
+
+    fun launchPlayerWithSources(
+        details: TmdbDetails,
+        episode: TmdbEpisode?,
+        seasonEpisodes: List<TmdbEpisode>,
+        libraryItem: LibraryItem,
+        sources: List<PlaybackSource>,
+        fromStart: Boolean
     ) {
-        request?.cancel()
-        request = scope.launch {
-            if (selected == null) notice = "Stream wird geladen …" else detailNotice = "Stream wird geladen …"
+        val resume = if (fromStart) null else library.progressFor(libraryItem)?.takeIf { !it.seen }
+        val playerTitle = if (episode != null) {
+            val code = PlayerFormatters.episodeCode(episode.seasonNumber, episode.episodeNumber).orEmpty()
+            "${details.title} · $code ${episode.name}"
+        } else {
+            details.title
+        }
+        playbackCounter++
+        segments = emptyList()
+        sourcePicker = null
+        detailNotice = ""
+        notice = ""
+        playing = TvPlaybackSession(
+            sessionId = playbackCounter,
+            title = playerTitle,
+            libraryItem = libraryItem,
+            sources = sources,
+            resume = resume,
+            details = details,
+            episode = episode,
+            seasonEpisodes = seasonEpisodes
+        )
+    }
+
+    fun runStreamResolution(
+        details: TmdbDetails,
+        episode: TmdbEpisode?,
+        seasonEpisodes: List<TmdbEpisode>,
+        fromStart: Boolean,
+        openPickerImmediately: Boolean
+    ) {
+        resolveJob?.cancel()
+        val enabledIds = prefs.enabledProviderIds(allProviderIds)
+        val libraryItem = episode?.toLibraryItem(details) ?: details.toLibraryItem()
+        val subtitle = if (episode != null) {
+            val code = PlayerFormatters.episodeCode(episode.seasonNumber, episode.episodeNumber).orEmpty()
+            listOf(code, episode.name).filter(String::isNotBlank).joinToString(" · ")
+        } else {
+            details.year
+        }
+
+        val initialUpdate = SourceResolutionUpdate(
+            sources = emptyList(),
+            isLoading = true,
+            checkedProviders = 0,
+            totalProviders = enabledIds.size
+        )
+
+        if (openPickerImmediately) {
+            detailNotice = ""
+            sourcePicker = TvSourcePickerState(
+                title = details.title,
+                subtitle = subtitle,
+                libraryItem = libraryItem,
+                details = details,
+                episode = episode,
+                seasonEpisodes = seasonEpisodes,
+                fromStart = fromStart,
+                update = initialUpdate
+            )
+        } else {
+            detailNotice = "Suche Stream-Quellen …"
+        }
+
+        val flow = if (episode != null) {
+            resolver.resolveEpisode(
+                seriesTitle = details.title,
+                originalSeriesTitle = details.originalTitle,
+                seriesYear = details.year,
+                seriesImdbId = details.imdbId,
+                seasonNumber = episode.seasonNumber,
+                episodeNumber = episode.episodeNumber,
+                enabledProviderIds = enabledIds
+            )
+        } else {
+            resolver.resolveMovie(
+                title = details.title,
+                originalTitle = details.originalTitle,
+                year = details.year,
+                imdbId = details.imdbId,
+                enabledProviderIds = enabledIds
+            )
+        }
+
+        resolveJob = scope.launch {
+            var startedSessionId: Int? = null
+            var latestUpdate = initialUpdate
             try {
-                val resolved = streams.restoreLibraryEntry(entry, metadata)
-                if (resolved == null) {
-                    if (selected == null) notice = "Kein eindeutiger Treffer bei den Quellen."
-                    else detailNotice = "Kein eindeutiger Treffer bei den Quellen."
-                    return@launch
-                }
-                val matchingParent = parent?.takeIf { it.item.id == resolved.item.seriesId && it.item.provider == resolved.item.provider }
-                    ?: resolved.item.seriesId?.takeIf { resolved.isEpisode() }?.let { seriesId ->
-                        TvEntry(LibraryItem(resolved.item.provider, seriesId, resolved.item.seriesTitle.orEmpty(),
-                            resolved.item.year, mediaType = "series", canonical = resolved.item.canonical?.let {
-                                TraktMediaId(TraktMediaKind.SHOW, tmdb = it.showTmdb, imdb = it.showImdb)
-                            }), imdb = resolved.seriesImdb)
+                flow.collect { update ->
+                    latestUpdate = update
+                    if (openPickerImmediately) {
+                        sourcePicker = sourcePicker?.copy(update = update)
+                    } else {
+                        val playbackSources = update.sources.map(ResolvedMediaSource::toPlaybackSource)
+                        if (startedSessionId == null && playbackSources.isNotEmpty()) {
+                            launchPlayerWithSources(
+                                details = details,
+                                episode = episode,
+                                seasonEpisodes = seasonEpisodes,
+                                libraryItem = libraryItem,
+                                sources = playbackSources,
+                                fromStart = fromStart
+                            )
+                            startedSessionId = playbackCounter
+                        } else if (startedSessionId != null && playbackSources.isNotEmpty()) {
+                            playing?.takeIf { it.sessionId == startedSessionId }?.let { active ->
+                                val merged = (active.sources + playbackSources).distinctBy(PlaybackSource::url)
+                                playing = active.copy(sources = merged)
+                            }
+                        } else if (update.isLoading) {
+                            detailNotice = "Prüfe Anbieter (${update.checkedProviders}/${update.totalProviders}) …"
+                        }
                     }
-                val selectedLinks = preloaded?.takeIf { it.first == resolved.key }?.second
-                    ?: streams.playbackSources(resolved.id)
-                val links = if (selectedLinks.isEmpty() && resolved.isMovie()) {
-                    streams.alternatives(resolved)
-                } else selectedLinks
-                if (links.isEmpty()) {
-                    if (selected == null) notice = "Bei den verfügbaren Quellen wurde kein Stream gefunden."
-                    else detailNotice = "Bei den verfügbaren Quellen wurde kein Stream gefunden."
-                    return@launch
                 }
-                val list = playlist.takeIf { resolved.isEpisode() }.orEmpty()
-                val next = list.nextAfter(resolved.id)
-                val seeded = resolved.withProviderIdentity()
-                val resume = if (fromStart) null else
-                    sync.library.value.progressFor(seeded.item)?.takeIf { !it.seen }
-                        ?: sync.library.value.progressFor(entry.item)?.takeIf { !it.seen }
-                counter++
-                preloaded = null
-                segments = emptyList()
-                playing = TvPlayback(counter, seeded, links, resume, matchingParent, next, list)
-                notice = ""
-                detailNotice = ""
+                // Wenn Direktstart keine Quelle fand: automatisch Quellen-Dialog mit Diagnose öffnen
+                if (!openPickerImmediately && startedSessionId == null) {
+                    detailNotice = ""
+                    sourcePicker = TvSourcePickerState(
+                        title = details.title,
+                        subtitle = subtitle,
+                        libraryItem = libraryItem,
+                        details = details,
+                        episode = episode,
+                        seasonEpisodes = seasonEpisodes,
+                        fromStart = fromStart,
+                        update = latestUpdate.copy(isLoading = false)
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (selected == null) notice = "Der Stream konnte nicht geladen werden."
-                else detailNotice = "Der Stream konnte nicht geladen werden."
+                if (openPickerImmediately) {
+                    sourcePicker = sourcePicker?.copy(update = latestUpdate.copy(isLoading = false))
+                } else {
+                    detailNotice = "Fehler bei der Quellensuche."
+                }
             }
         }
     }
 
-    fun showEntry(entry: TvEntry) {
-        request?.cancel()
-        notice = ""
-        detailNotice = ""
-        if (entry.isEpisode()) prepare(entry)
-        else {
-            selected = entry
-            episodeList = emptyList()
+    fun startPlayback(
+        details: TmdbDetails,
+        episode: TmdbEpisode?,
+        seasonEpisodes: List<TmdbEpisode>,
+        fromStart: Boolean
+    ) {
+        val alwaysAsk = settings.sourceSelectionMode == SourceSelectionMode.ALWAYS_ASK
+        runStreamResolution(
+            details = details,
+            episode = episode,
+            seasonEpisodes = seasonEpisodes,
+            fromStart = fromStart,
+            openPickerImmediately = alwaysAsk
+        )
+    }
+
+    // 1. Haupt-TMDB-Katalog laden
+    LaunchedEffect(catalogVersion) {
+        catalogLoading = true
+        catalogError = ""
+        try {
+            supervisorScope {
+                val popMovies = async { runCatching { tmdb.popularMovies() }.getOrDefault(emptyList()) }
+                val newMovies = async { runCatching { tmdb.nowPlayingMovies() }.getOrDefault(emptyList()) }
+                val topMovies = async { runCatching { tmdb.topRatedMovies() }.getOrDefault(emptyList()) }
+                val popSeries = async { runCatching { tmdb.popularSeries() }.getOrDefault(emptyList()) }
+                val airSeries = async { runCatching { tmdb.onTheAirSeries() }.getOrDefault(emptyList()) }
+                val topSeries = async { runCatching { tmdb.topRatedSeries() }.getOrDefault(emptyList()) }
+                val anime = async { runCatching { tmdb.animeCatalog() }.getOrDefault(emptyList()) }
+                val docs = async { runCatching { tmdb.documentariesCatalog() }.getOrDefault(emptyList()) }
+
+                val loaded = CatalogBuckets(
+                    popularMovies = popMovies.await(),
+                    nowPlayingMovies = newMovies.await(),
+                    topRatedMovies = topMovies.await(),
+                    popularSeries = popSeries.await(),
+                    onTheAirSeries = airSeries.await(),
+                    topRatedSeries = topSeries.await(),
+                    anime = anime.await(),
+                    docs = docs.await()
+                )
+                catalog = loaded
+                if (loaded.popularMovies.isEmpty() && loaded.popularSeries.isEmpty()) {
+                    catalogError = "TMDB-Katalog konnte nicht geladen werden. Token oder Internetverbindung prüfen."
+                }
+            }
+        } finally {
+            catalogLoading = false
         }
     }
 
-    LaunchedEffect(streams) {
+    // 2. Aktivierte Genre-Kategorien dynamisch nachladen (inkl. Action & Sci-Fi für Filme-Tab)
+    val neededGenreIds = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
+        val homeGenres = settings.homeSectionOrder
+            .filter { it !in settings.hiddenHomeSections }
+            .mapNotNull(HomeSectionId::genreId)
+        (homeGenres + listOf(28, 878)).distinct()
+    }
+    LaunchedEffect(neededGenreIds, catalogVersion) {
+        val missing = neededGenreIds.filter { it !in genreBuckets }
+        if (missing.isEmpty()) return@LaunchedEffect
         supervisorScope {
-            val series = async { streams.seriesCatalog() }
-            val films = Category.entries.map { category -> async { category to streams.catalog(category, "") } }.awaitAll()
-            filmShelves = films.map { (category, data) -> TvShelf(category.title, data.movies.map(Movie::tvEntry)) }
-            val list = series.await()
-            seriesShelf = TvShelf("Serien", list.series.map(Series::tvEntry))
-            sourceProblems = (films.flatMap { it.second.unavailable } + list.unavailable).distinct()
-            initialLoading = false
+            val fetched = missing.map { gid ->
+                async { gid to runCatching { tmdb.moviesByGenre(gid) }.getOrDefault(emptyList()) }
+            }.map { it.await() }.toMap()
+            genreBuckets = genreBuckets + fetched
         }
     }
 
-    LaunchedEffect(search) {
-        if (search.isBlank()) return@LaunchedEffect
+    // 3. Trakt beim Start aktualisieren
+    LaunchedEffect(traktConnected) {
+        if (traktConnected) {
+            runCatching { sync.refreshTrakt() }
+        }
+    }
+
+    // 4. TMDB-Suche
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            searchResults = emptyList()
+            return@LaunchedEffect
+        }
         searchLoading = true
-        searchResult = try {
-            streams.catalog(null, search)
+        try {
+            searchResults = runCatching { tmdb.search(searchQuery) }.getOrDefault(emptyList())
         } finally {
             searchLoading = false
         }
     }
 
-    LaunchedEffect(selected?.key) {
-        val item = selected ?: return@LaunchedEffect
-        supervisorScope {
-            // Metadata only enriches existing results, so an unavailable service never prevents browsing.
-            val metadataWork = async { metadata.enrich(item) }
-            try {
-                val available = streams.restoreLibraryEntry(item, metadata)
-                if (available == null) detailNotice = "Kein eindeutiger Treffer bei den Quellen."
-                else {
-                    if (available.isSeries()) {
-                        episodeList = streams.episodes(available.id).map { it.tvEntry(available) }
-                        if (episodeList.isEmpty()) detailNotice = "Für diese Serie sind keine Episoden verfügbar."
-                    }
-                    val details = if (available.key == item.key) metadataWork.await() else metadata.enrich(available)
-                    // Retain original navigation identity when showing a restored Trakt item.
-                    selected = details.copy(item = details.item.copy(
-                        provider = item.item.provider, id = item.item.id,
-                        canonical = details.item.canonical ?: item.item.canonical
-                    ))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                detailNotice = "Details oder Episoden konnten nicht geladen werden."
-            }
+    // 5. Details & Staffeln laden, sobald sich der oberste Detail-Eintrag ändert
+    LaunchedEffect(activeCard?.key) {
+        val card = activeCard
+        if (card == null) {
+            activeDetails = null
+            seasonEpisodesMap = emptyMap()
+            detailNotice = ""
+            return@LaunchedEffect
         }
-    }
-
-    LaunchedEffect(connected) {
-        if (connected) try {
-            sync.refreshTrakt()
+        activeDetails = null
+        seasonEpisodesMap = emptyMap()
+        detailNotice = ""
+        detailsLoading = true
+        try {
+            val resolvedId = card.tmdbId ?: run {
+                val found = runCatching { tmdb.search(card.title, card.kind) }.getOrDefault(emptyList())
+                found.firstOrNull()?.id
+            }
+            if (resolvedId == null) {
+                detailNotice = "Kein TMDB-Eintrag für „${card.title}“ gefunden."
+                return@LaunchedEffect
+            }
+            val loaded = tmdb.details(card.kind, resolvedId)
+            activeDetails = loaded
+            if (loaded.kind == MediaKind.SERIES && loaded.seasons.isNotEmpty()) {
+                val defaultSeason = card.seasonNumber
+                    ?.takeIf { sn -> loaded.seasons.any { it.seasonNumber == sn } }
+                    ?: loaded.seasons.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
+                    ?: loaded.seasons.first().seasonNumber
+                selectedSeason = defaultSeason
+                seasonLoading = true
+                val eps = runCatching { tmdb.seasonEpisodes(loaded.id, defaultSeason) }.getOrDefault(emptyList())
+                seasonEpisodesMap = mapOf(defaultSeason to eps)
+                seasonLoading = false
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Local history and Watchlist are already displayed.
+            detailNotice = "Details konnten nicht geladen werden."
+        } finally {
+            detailsLoading = false
+            seasonLoading = false
         }
     }
 
-    LaunchedEffect(finishedEpisodes) {
-        nextEntries = supervisorScope {
-            finishedEpisodes.map { item ->
-                async {
-                    try {
-                        val parent = TvEntry(LibraryItem(
-                            item.provider, item.seriesId ?: "show:${item.canonical?.showTmdb ?: item.seriesTitle}",
-                            item.seriesTitle.orEmpty(), item.year, mediaType = "series", artwork = item.artwork,
-                            canonical = item.canonical?.let {
-                                TraktMediaId(TraktMediaKind.SHOW, tmdb = it.showTmdb, imdb = it.showImdb)
-                            }
-                        ))
-                        val series = streams.restoreLibraryEntry(parent, metadata) ?: return@async null
-                        val list = streams.episodes(series.id)
-                        val current = list.indexOfFirst { episode ->
-                            episode.id.value == item.id ||
-                                (episode.season == item.season && episode.number == item.episode)
-                        }
-                        if (current < 0) null else list.getOrNull(current + 1)?.tvEntry(series)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
-    }
-
-    LaunchedEffect(playing?.session) {
+    // 6. IntroDB Skip-Segmente für laufende Episoden laden
+    LaunchedEffect(playing?.sessionId) {
         val active = playing ?: return@LaunchedEffect
-        supervisorScope {
-            launch {
-                var enriched = metadata.enrich(active.entry, active.parent)
-                if (enriched.item.canonical == null && active.entry.isEpisode()) {
-                    try {
-                        val show = active.parent?.let { metadata.enrich(it).item.canonical }
-                        val season = active.entry.item.season
-                        val episode = active.entry.item.episode
-                        if (show != null && season != null && episode != null) {
-                            sync.identifyEpisode(show, season, episode, active.entry.item.title)?.let {
-                                enriched = enriched.copy(item = enriched.item.copy(canonical = it))
-                            }
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // Playback and local history are independent of remote account state.
-                    }
-                }
-                playing?.takeIf { it.session == active.session }?.let {
-                    playing = it.copy(entry = enriched)
-                }
-                val intro = metadata.segments(enriched.item)
-                if (playing?.session == active.session) segments = intro
-            }
-            if (active.entry.isEpisode() && active.following.isEmpty() && active.parent != null) launch {
-                val following = try {
-                    streams.episodes(active.parent.id).map { it.tvEntry(active.parent) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                playing?.takeIf { it.session == active.session }?.let {
-                    playing = it.copy(following = following, next = following.nextAfter(it.entry.id))
-                }
-            }
-            if (active.entry.isMovie()) launch {
-                val otherLinks = streams.alternatives(active.entry)
-                playing?.takeIf { it.session == active.session }?.let {
-                    playing = it.copy(sources = (it.sources + otherLinks).distinctBy(PlaybackSource::url))
-                }
+        val ep = active.episode ?: return@LaunchedEffect
+        val fetched = runCatching {
+            introDb.fetchSegments(active.details.id, ep.seasonNumber, ep.episodeNumber)
+        }.getOrDefault(emptyList())
+        if (playing?.sessionId == active.sessionId) {
+            segments = fetched
+        }
+    }
+
+    // Hilfsfunktion: LibraryProgress -> TvCardItem
+    fun progressToCard(record: LibraryProgress, prefix: String): TvCardItem {
+        val item = record.item
+        val isEpisode = item.mediaType == "episode"
+        val kind = if (isEpisode || item.mediaType == "series") MediaKind.SERIES else MediaKind.MOVIE
+        val tmdbId = if (isEpisode) item.canonical?.showTmdb else item.canonical?.tmdb
+        val displayTitle = if (isEpisode && !item.seriesTitle.isNullOrBlank()) item.seriesTitle!! else item.title
+        val epCode = PlayerFormatters.episodeCode(item.season, item.episode)
+        val remaining = if (!record.seen) PlayerFormatters.remainingMinutes(record.positionMs, record.durationMs) else null
+        val sub = listOfNotNull(
+            epCode,
+            if (isEpisode && item.title.isNotBlank()) item.title else null,
+            if (remaining != null) "noch $remaining Min." else if (record.seen) "Gesehen" else null
+        ).joinToString(" · ")
+        return TvCardItem(
+            key = "$prefix:${item.provider}:${item.id}",
+            tmdbId = tmdbId,
+            kind = kind,
+            title = displayTitle,
+            year = item.year,
+            posterUrl = item.artwork,
+            backdropUrl = item.artwork,
+            subtitle = sub.ifBlank { item.year },
+            progress = if (!record.seen && record.progressPercent > 0.5) (record.progressPercent / 100.0).toFloat() else null,
+            seen = record.seen,
+            libraryItem = item,
+            seasonNumber = item.season,
+            episodeNumber = item.episode,
+            resumeDirect = true
+        )
+    }
+
+    fun watchlistToCard(item: LibraryItem): TvCardItem {
+        val kind = if (item.mediaType == "series" || item.mediaType == "episode") MediaKind.SERIES else MediaKind.MOVIE
+        val tmdbId = item.canonical?.tmdb ?: item.canonical?.showTmdb
+        return TvCardItem(
+            key = "wl:${item.provider}:${item.id}",
+            tmdbId = tmdbId,
+            kind = kind,
+            title = item.title,
+            year = item.year,
+            posterUrl = item.artwork,
+            backdropUrl = item.artwork,
+            subtitle = item.year.takeIf(String::isNotBlank),
+            libraryItem = item
+        )
+    }
+
+    fun decorateItems(items: List<TmdbItem>): List<TvCardItem> = items.map { item ->
+        val prog = library.progressFor(item.toLibraryItem())
+        item.toTvCard(
+            progress = prog?.takeIf { !it.seen && it.progressPercent > 0.5 }?.let { (it.progressPercent / 100.0).toFloat() },
+            seen = prog?.seen == true
+        )
+    }
+
+    val continueWatchingCards = remember(library.progress) {
+        library.progress
+            .filter { !it.seen && it.progressPercent > 0.5 }
+            .sortedByDescending { it.updatedAtMs }
+            .take(20)
+            .map { progressToCard(it, "cw") }
+    }
+    val seenHistoryCards = remember(library.progress) {
+        library.progress
+            .filter { it.seen }
+            .sortedByDescending { it.updatedAtMs }
+            .take(24)
+            .map { progressToCard(it, "seen") }
+    }
+    val watchlistCards = remember(library.watchlist) {
+        library.watchlist.map(::watchlistToCard)
+    }
+
+    fun shelfForHomeSection(id: HomeSectionId): TvShelf? {
+        val title = id.tvLabel()
+        return when (id) {
+            HomeSectionId.CONTINUE_WATCHING ->
+                if (continueWatchingCards.isNotEmpty()) TvShelf(id.name, title, continueWatchingCards, wide = true) else null
+            HomeSectionId.POPULAR_MOVIES -> TvShelf(id.name, title, decorateItems(catalog.popularMovies))
+            HomeSectionId.NEW_MOVIES -> TvShelf(id.name, title, decorateItems(catalog.nowPlayingMovies))
+            HomeSectionId.POPULAR_SERIES -> TvShelf(id.name, title, decorateItems(catalog.popularSeries))
+            HomeSectionId.ANIME -> TvShelf(id.name, title, decorateItems(catalog.anime))
+            HomeSectionId.DOCS -> TvShelf(id.name, title, decorateItems(catalog.docs))
+            HomeSectionId.TOP_RATED_MOVIES -> TvShelf(id.name, title, decorateItems(catalog.topRatedMovies))
+            HomeSectionId.TOP_RATED_SERIES -> TvShelf(id.name, title, decorateItems(catalog.topRatedSeries))
+            HomeSectionId.ACTION, HomeSectionId.SCIFI, HomeSectionId.COMEDY,
+            HomeSectionId.THRILLER, HomeSectionId.HORROR, HomeSectionId.DRAMA,
+            HomeSectionId.FAMILY -> {
+                val items = id.genreId()?.let(genreBuckets::get).orEmpty()
+                TvShelf(id.name, title, decorateItems(items))
             }
         }
     }
 
-    LaunchedEffect(playing?.session, playing?.next?.key) {
-        val active = playing ?: return@LaunchedEffect
-        val next = active.next ?: return@LaunchedEffect
-        val sources = streams.playbackSources(next.id)
-        if (sources.isNotEmpty() && playing?.session == active.session) preloaded = next.key to sources
-    }
-
-    val progressShelf = TvShelf("Weiterschauen", library.progress.filter { !it.seen && it.progressPercent > 0 }
-        .sortedByDescending { it.updatedAtMs }.take(30).map { row ->
-            TvEntry(row.item, detail = row.item.seriesTitle, progress = (row.progressPercent / 100).toFloat())
-        }, wide = true)
-    val nextShelf = TvShelf("Nächste Episoden", nextEntries, wide = true)
-    val watchlist = TvShelf("Watchlist", library.watchlist.map { TvEntry(it) })
     val shelves = when (section) {
-        TvSection.HOME -> listOf(progressShelf, nextShelf, watchlist) + filmShelves + listOfNotNull(seriesShelf)
-        TvSection.MOVIES -> filmShelves
-        TvSection.SERIES -> listOf(nextShelf) + listOfNotNull(seriesShelf)
-        TvSection.SEARCH -> listOf(TvShelf("Filme", searchResult.movies.map(Movie::tvEntry)),
-            TvShelf("Serien", searchResult.series.map(Series::tvEntry)))
-        TvSection.WATCHLIST -> listOf(watchlist)
+        TvSection.HOME -> settings.homeSectionOrder
+            .filter { it !in settings.hiddenHomeSections }
+            .mapNotNull(::shelfForHomeSection)
+        TvSection.MOVIES -> listOf(
+            TvShelf("mov_pop", "Beliebte Filme", decorateItems(catalog.popularMovies)),
+            TvShelf("mov_new", "Neu im Kino", decorateItems(catalog.nowPlayingMovies)),
+            TvShelf("mov_top", "Bestbewertete Filme", decorateItems(catalog.topRatedMovies)),
+            TvShelf("mov_action", "Action", decorateItems(genreBuckets[28].orEmpty())),
+            TvShelf("mov_scifi", "Sci-Fi", decorateItems(genreBuckets[878].orEmpty()))
+        )
+        TvSection.SERIES -> listOf(
+            TvShelf("ser_pop", "Beliebte Serien", decorateItems(catalog.popularSeries)),
+            TvShelf("ser_air", "Aktuell laufend", decorateItems(catalog.onTheAirSeries)),
+            TvShelf("ser_top", "Bestbewertete Serien", decorateItems(catalog.topRatedSeries)),
+            TvShelf("ser_anime", "Anime", decorateItems(catalog.anime)),
+            TvShelf("ser_docs", "Dokumentationen", decorateItems(catalog.docs))
+        )
+        TvSection.SEARCH -> listOf(
+            TvShelf("search_mov", "Filme", decorateItems(searchResults.filter { it.kind == MediaKind.MOVIE })),
+            TvShelf("search_ser", "Serien", decorateItems(searchResults.filter { it.kind == MediaKind.SERIES }))
+        )
+        TvSection.LIBRARY -> listOf(
+            TvShelf("lib_cw", "Weiterschauen", continueWatchingCards, wide = true),
+            TvShelf("lib_wl", "Meine Merkliste", watchlistCards, wide = false),
+            TvShelf("lib_seen", "Zuletzt gesehen", seenHistoryCards, wide = true)
+        )
         TvSection.SETTINGS -> emptyList()
     }
-    val status = when {
+
+    val browseStatus = when {
         notice.isNotBlank() -> notice
-        section == TvSection.SEARCH && searchLoading -> "Suche läuft …"
-        section == TvSection.SEARCH && searchResult.unavailable.isNotEmpty() ->
-            "Nicht erreichbar: ${searchResult.unavailable.joinToString()}"
-        section == TvSection.SEARCH && search.isNotBlank() && shelves.all { it.entries.isEmpty() } -> "Keine Treffer"
-        section == TvSection.WATCHLIST && watchlist.entries.isEmpty() -> "Deine Watchlist ist leer."
-        section in setOf(TvSection.HOME, TvSection.MOVIES, TvSection.SERIES) && initialLoading -> "Katalog wird geladen …"
-        section in setOf(TvSection.HOME, TvSection.MOVIES, TvSection.SERIES) && sourceProblems.isNotEmpty() ->
-            "Nicht erreichbar: ${sourceProblems.joinToString()}"
+        section == TvSection.SEARCH && searchLoading -> "Suche auf TMDB läuft …"
+        section == TvSection.SEARCH && searchQuery.isNotBlank() && shelves.all { it.entries.isEmpty() } ->
+            "Keine Treffer für „$searchQuery“."
+        section == TvSection.LIBRARY && shelves.all { it.entries.isEmpty() } ->
+            "Deine Bibliothek ist noch leer. Füge Filme oder Serien auf deine Merkliste hinzu oder verbinde Trakt."
+        section in setOf(TvSection.HOME, TvSection.MOVIES, TvSection.SERIES) && catalogLoading ->
+            "TMDB-Katalog wird geladen …"
+        section in setOf(TvSection.HOME, TvSection.MOVIES, TvSection.SERIES) && catalogError.isNotBlank() ->
+            catalogError
         else -> ""
     }
-    BackHandler(enabled = selected != null || playing != null || section != TvSection.HOME) {
-        request?.cancel()
-        if (playing != null) closePlayer()
-        else if (selected != null) {
-            selected = null
-            detailNotice = ""
-        } else {
-            section = TvSection.HOME
-            notice = ""
+
+    BackHandler(enabled = sourcePicker != null || playing != null || detailStack.isNotEmpty() || section != TvSection.HOME) {
+        when {
+            sourcePicker != null -> {
+                resolveJob?.cancel()
+                sourcePicker = null
+            }
+            playing != null -> closePlayer()
+            detailStack.isNotEmpty() -> {
+                resolveJob?.cancel()
+                detailStack = detailStack.dropLast(1)
+                detailNotice = ""
+            }
+            else -> {
+                section = TvSection.HOME
+                notice = ""
+            }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-        TvBrowse(section, shelves, status, selected == null && playing == null, { destination ->
-            request?.cancel()
-            notice = ""
-            section = destination
-        }, { query -> search = query }, ::showEntry) { modifier ->
-            TvPreferences(modifier, sync, metadata, settings, autoplay) {
-                autoplay = settings.autoPlay
-                nightMode = settings.nightMode
+        TvBrowse(
+            section = section,
+            shelves = shelves,
+            status = browseStatus,
+            visible = detailStack.isEmpty() && playing == null && sourcePicker == null,
+            recentSearches = settings.recentSearches,
+            onSection = { destination ->
+                resolveJob?.cancel()
+                notice = ""
+                section = destination
+            },
+            onSearch = { term ->
+                searchQuery = term
+                prefs.addRecentSearch(term)
+            },
+            onClearRecentSearches = prefs::clearRecentSearches,
+            onEntry = { card ->
+                resolveJob?.cancel()
+                detailStack = listOf(card)
+            },
+            settings = { modifier ->
+                TvPreferences(
+                    modifier = modifier,
+                    sync = sync,
+                    prefs = prefs,
+                    settings = settings,
+                    tmdb = tmdb,
+                    providers = allProviders,
+                    onCatalogInvalidated = {
+                        genreBuckets = emptyMap()
+                        catalogVersion++
+                    }
+                )
             }
+        )
+
+        activeCard?.let { card ->
+            TvDetailsScreen(
+                fallbackCard = card,
+                details = activeDetails,
+                loadingDetails = detailsLoading,
+                episodes = seasonEpisodesMap[selectedSeason].orEmpty(),
+                selectedSeason = selectedSeason,
+                loadingSeason = seasonLoading,
+                library = library,
+                notice = detailNotice,
+                visible = playing == null && sourcePicker == null,
+                onSelectSeason = { seasonNum ->
+                    selectedSeason = seasonNum
+                    val details = activeDetails ?: return@TvDetailsScreen
+                    if (seasonNum !in seasonEpisodesMap) {
+                        scope.launch {
+                            seasonLoading = true
+                            val eps = runCatching { tmdb.seasonEpisodes(details.id, seasonNum) }.getOrDefault(emptyList())
+                            seasonEpisodesMap = seasonEpisodesMap + (seasonNum to eps)
+                            seasonLoading = false
+                        }
+                    }
+                },
+                onPlayMovie = { details, fromStart ->
+                    startPlayback(details, episode = null, seasonEpisodes = emptyList(), fromStart = fromStart)
+                },
+                onPickMovieSources = { details ->
+                    runStreamResolution(
+                        details = details,
+                        episode = null,
+                        seasonEpisodes = emptyList(),
+                        fromStart = false,
+                        openPickerImmediately = true
+                    )
+                },
+                onPlayEpisode = { details, episode, eps, fromStart ->
+                    startPlayback(details, episode = episode, seasonEpisodes = eps, fromStart = fromStart)
+                },
+                onPickEpisodeSources = { details, episode, eps ->
+                    runStreamResolution(
+                        details = details,
+                        episode = episode,
+                        seasonEpisodes = eps,
+                        fromStart = false,
+                        openPickerImmediately = true
+                    )
+                },
+                onToggleWatchlist = { item -> sync.toggleWatchlist(item) },
+                onRemoveProgress = { item -> sync.removeProgress(item) },
+                onOpenSimilar = { similarItem ->
+                    resolveJob?.cancel()
+                    detailStack = detailStack + similarItem.toTvCard()
+                },
+                onBack = {
+                    resolveJob?.cancel()
+                    detailStack = detailStack.dropLast(1)
+                    detailNotice = ""
+                }
+            )
         }
-        selected?.let { detail ->
-            TvDetails(detail, episodeList, library.contains(detail.item), library.progressFor(detail.item)?.let {
-                !it.seen && it.progressPercent > 0
-            } == true, detailNotice, playing == null,
-                onPlay = { entry, fromStart -> prepare(entry, fromStart, episodeList) },
-                onWatchlist = { sync.toggleWatchlist(detail.item) })
+
+        sourcePicker?.let { picker ->
+            TvSourcePickerDialog(
+                title = picker.title,
+                subtitle = picker.subtitle,
+                update = picker.update,
+                onSelect = { chosen ->
+                    resolveJob?.cancel()
+                    val ordered = (listOf(chosen) + picker.update.sources.filter { it.id != chosen.id })
+                        .map(ResolvedMediaSource::toPlaybackSource)
+                    launchPlayerWithSources(
+                        details = picker.details,
+                        episode = picker.episode,
+                        seasonEpisodes = picker.seasonEpisodes,
+                        libraryItem = picker.libraryItem,
+                        sources = ordered,
+                        fromStart = picker.fromStart
+                    )
+                },
+                onRetry = {
+                    runStreamResolution(
+                        details = picker.details,
+                        episode = picker.episode,
+                        seasonEpisodes = picker.seasonEpisodes,
+                        fromStart = picker.fromStart,
+                        openPickerImmediately = true
+                    )
+                },
+                onDismiss = {
+                    resolveJob?.cancel()
+                    sourcePicker = null
+                }
+            )
         }
+
         playing?.let { active ->
-            key(active.session) {
+            val currentIdx = active.episode?.let { ep ->
+                active.seasonEpisodes.indexOfFirst {
+                    it.seasonNumber == ep.seasonNumber && it.episodeNumber == ep.episodeNumber
+                }
+            } ?: -1
+            val nextEpisode = if (currentIdx >= 0) active.seasonEpisodes.getOrNull(currentIdx + 1) else null
+
+            key(active.sessionId) {
                 KairosPlayer(
-                    title = active.entry.item.title,
+                    title = active.title,
                     sources = active.sources,
-                    initialPositionMs = active.resume?.positionMs ?: 0,
-                    initialProgressFraction = active.resume?.takeIf { it.durationMs <= 0 }
-                        ?.let { (it.progressPercent / 100).toFloat() },
+                    initialPositionMs = active.resume?.positionMs ?: 0L,
+                    initialProgressFraction = active.resume?.takeIf { it.durationMs <= 0L }
+                        ?.let { (it.progressPercent / 100.0).toFloat() },
                     segments = segments,
-                    episodes = active.following.map { episode ->
-                        PlaybackEpisode(episode.key, "${episode.detail.orEmpty()}   ${episode.item.title}",
-                            episode.key == active.entry.key)
+                    episodes = active.seasonEpisodes.map { ep ->
+                        val code = PlayerFormatters.episodeCode(ep.seasonNumber, ep.episodeNumber).orEmpty()
+                        val isCurrent = active.episode?.seasonNumber == ep.seasonNumber &&
+                            active.episode.episodeNumber == ep.episodeNumber
+                        PlaybackEpisode(
+                            id = "${ep.seasonNumber}:${ep.episodeNumber}",
+                            title = "$code  ${ep.name}",
+                            active = isCurrent
+                        )
                     },
-                    hasNext = active.next != null,
-                    autoPlayNext = autoplay,
-                    nightModeEnabled = nightMode,
-                    notice = (detailNotice.ifBlank { notice }).takeIf { it.isNotBlank() },
-                    onNightModeChanged = {
-                        settings.nightMode = it
-                        nightMode = it
-                    },
+                    hasNext = nextEpisode != null,
+                    autoPlayNext = settings.autoPlayNext,
+                    nightModeEnabled = settings.nightMode,
+                    playbackSpeed = settings.playbackSpeed,
+                    notice = detailNotice.takeIf(String::isNotBlank),
+                    onNightModeChanged = prefs::setNightMode,
+                    onPlaybackSpeedChanged = prefs::setPlaybackSpeed,
                     onProgress = { event, progress ->
-                        sync.saveProgress(active.entry.item, progress.positionMs, progress.durationMs, event = when (event) {
-                            PlaybackEvent.START -> SyncPlaybackEvent.START
-                            PlaybackEvent.PAUSE -> SyncPlaybackEvent.PAUSE
-                            PlaybackEvent.STOP -> SyncPlaybackEvent.STOP
-                            PlaybackEvent.PROGRESS -> SyncPlaybackEvent.LOCAL
-                        })
+                        sync.saveProgress(
+                            item = active.libraryItem,
+                            positionMs = progress.positionMs,
+                            durationMs = progress.durationMs,
+                            event = when (event) {
+                                PlaybackEvent.START -> SyncPlaybackEvent.START
+                                PlaybackEvent.PAUSE -> SyncPlaybackEvent.PAUSE
+                                PlaybackEvent.STOP -> SyncPlaybackEvent.STOP
+                                PlaybackEvent.PROGRESS -> SyncPlaybackEvent.LOCAL
+                            }
+                        )
                     },
-                    onNext = { active.next?.let { prepare(it, playlist = active.following, parent = active.parent) } },
-                    onEpisode = { id ->
-                        active.following.firstOrNull { it.key == id && it.key != active.entry.key }
-                            ?.let { prepare(it, playlist = active.following, parent = active.parent) }
+                    onNext = {
+                        nextEpisode?.let { next ->
+                            startPlayback(active.details, next, active.seasonEpisodes, fromStart = false)
+                        }
+                    },
+                    onEpisode = { epKey ->
+                        val target = active.seasonEpisodes.firstOrNull {
+                            "${it.seasonNumber}:${it.episodeNumber}" == epKey
+                        }
+                        if (target != null && target != active.episode) {
+                            startPlayback(active.details, target, active.seasonEpisodes, fromStart = false)
+                        }
                     },
                     onClose = ::closePlayer
                 )
             }
         }
     }
-}
-
-private suspend fun StreamService.restoreLibraryEntry(entry: TvEntry, metadata: TvMetadata): TvEntry? {
-    if (entry.item.provider != "trakt") return entry
-    val episode = entry.isEpisode()
-    val title = if (episode) entry.item.seriesTitle.orEmpty() else entry.item.title
-    if (title.isBlank()) return null
-    val identity = entry.item.canonical
-    val imdb = if (episode) identity?.showImdb else identity?.imdb
-    val localized = metadata.localizedTitle(identity, episode)
-    val terms = listOfNotNull(title, localized).map(String::trim).filter(String::isNotEmpty).distinct()
-    val candidates = terms.flatMap { term ->
-        val matches = catalog(null, term)
-        if (entry.isMovie()) matches.movies.map(Movie::tvEntry) else matches.series.map(Series::tvEntry)
-    }.distinctBy(TvEntry::id)
-    val known = imdb?.let { id -> candidates.firstOrNull { it.imdb == id } }
-    val normalizedTerms = terms.map(::tvNormalizedTitle)
-    val candidate = known ?: candidates.filter { candidate ->
-        tvNormalizedTitle(candidate.item.title) in normalizedTerms &&
-            (imdb == null || candidate.imdb == null) &&
-            (episode || entry.item.year.isBlank() || candidate.item.year == entry.item.year)
-    }.singleOrNull() ?: return null
-    val resolved = if (episode) episodes(candidate.id).singleOrNull {
-        it.season == entry.item.season && it.number == entry.item.episode
-    }?.tvEntry(candidate) ?: return null else candidate
-    val enriched = metadata.enrich(resolved, candidate.takeIf { episode })
-    val enrichedCanonical = enriched.item.canonical
-    val entryCanonical = entry.item.canonical
-    if (enrichedCanonical != null && entryCanonical != null &&
-        !enrichedCanonical.matches(entryCanonical)) return null
-    if (episode && enrichedCanonical == null && !episodeTitlesMatch(enriched.item.title, entry.item.title)) return null
-    return enriched.copy(item = enriched.item.copy(canonical = enrichedCanonical ?: entryCanonical))
-}
-
-private suspend fun StreamService.playbackSources(id: MediaId): List<PlaybackSource> = try {
-    val provider = sourceName(id)
-    streams(id).mapIndexed { index, stream ->
-        val label = listOf(provider, stream.label).filter(String::isNotBlank).distinct().joinToString(" · ")
-        PlaybackSource("${id.provider}:${id.value}:$index", label, stream.url,
-            mimeType = stream.mimeType, headers = stream.headers)
-    }
-} catch (e: CancellationException) {
-    throw e
-} catch (_: Exception) {
-    emptyList()
-}
-
-private suspend fun StreamService.alternatives(entry: TvEntry): List<PlaybackSource> = supervisorScope {
-    movieSources(Movie(entry.id, entry.item.title, entry.item.year, imdb = entry.imdb))
-        .filter { it.id != entry.id }.take(4).map { candidate -> async { playbackSources(candidate.id) } }
-        .awaitAll().flatten().distinctBy(PlaybackSource::url)
-}
-
-private fun List<TvEntry>.nextAfter(id: MediaId): TvEntry? {
-    val index = indexOfFirst { it.id == id }
-    return if (index >= 0) getOrNull(index + 1) else null
 }

@@ -1,4 +1,66 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="160dp" android:height="90dp" android:viewportWidth="160" android:viewportHeight="90">
-    <path android:fillColor="#111216" android:pathData="M0,0 H160 V90 H0 Z"/>
-    <path android:fillColor="#e5e9f1" android:pathData="M60,20 H69 V41 L91,20 H103 L78,44 L104,70 H91 L69,48 V70 H60 Z"/>
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Tiefer dunkler Hintergrund mit dezentem Marken-Radialverlauf -->
+    <path android:pathData="M0,0 H320 V180 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="96"
+                android:centerY="88"
+                android:gradientRadius="190"
+                android:type="radial">
+                <item android:color="#13223A" android:offset="0.0" />
+                <item android:color="#070B12" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Facettiertes Play-Dreieck links -->
+    <group
+        android:scaleX="1.65"
+        android:scaleY="1.65"
+        android:translateX="22"
+        android:translateY="50">
+        <path android:pathData="M14.5,8.6 C12.1,7.2 9.2,8.9 9.2,11.7 L9.2,36.3 C9.2,39.1 12.1,40.8 14.5,39.4 L36.6,27.1 C39.1,25.7 39.1,22.3 36.6,20.9 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="37"
+                    android:endY="38"
+                    android:startX="10"
+                    android:startY="9"
+                    android:type="linear">
+                    <item android:color="#72D9FF" android:offset="0.0" />
+                    <item android:color="#329BFF" android:offset="0.5" />
+                    <item android:color="#2454DB" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillAlpha="0.34"
+            android:fillColor="#B8EEFF"
+            android:pathData="M14.5,8.6 C12.1,7.2 9.2,8.9 9.2,11.7 L9.2,24.0 L24.6,24.0 L36.6,20.9 Z" />
+        <path
+            android:fillAlpha="0.32"
+            android:fillColor="#0E2578"
+            android:pathData="M24.6,24.0 L9.2,36.3 C9.2,39.1 12.1,40.8 14.5,39.4 L36.6,27.1 C38.0,26.3 38.6,25.1 38.5,24.0 Z" />
+    </group>
+
+    <!-- KAIROS Wortmarke (geometrische Pfade, symmetrisch zentriert) -->
+    <!-- K -->
+    <path android:fillColor="#F5F7FC" android:pathData="M104,72 H110.5 V87.5 L124,72 H132 L117.5,88.5 L133,108 H124.8 L113.2,93 L110.5,95.8 V108 H104 Z" />
+    <!-- A -->
+    <path android:fillColor="#F5F7FC" android:pathData="M149.5,72 H156.5 L169,108 H162 L159.2,99.8 H146.8 L144,108 H137 Z M148.6,94 H157.4 L153,80.2 Z" />
+    <!-- I -->
+    <path android:fillColor="#F5F7FC" android:pathData="M174,72 H180.5 V108 H174 Z" />
+    <!-- R -->
+    <path android:fillColor="#F5F7FC" android:pathData="M187,72 H201.5 C208.8,72 213.2,76 213.2,82.6 C213.2,87.6 210.4,91.2 205.4,92.6 L214,108 H206.6 L199,93.6 H193.5 V108 H187 Z M193.5,77.6 V88.2 H201 C204.6,88.2 206.8,86.2 206.8,82.8 C206.8,79.4 204.6,77.6 201,77.6 Z" />
+    <!-- O -->
+    <path android:fillColor="#F5F7FC" android:pathData="M234,71.2 C243.6,71.2 250,78.8 250,90 C250,101.2 243.6,108.8 234,108.8 C224.4,108.8 218,101.2 218,90 C218,78.8 224.4,71.2 234,71.2 Z M234,77.2 C228,77.2 224.5,82.2 224.5,90 C224.5,97.8 228,102.8 234,102.8 C240,102.8 243.5,97.8 243.5,90 C243.5,82.2 240,77.2 234,77.2 Z" />
+    <!-- S -->
+    <path android:fillColor="#F5F7FC" android:pathData="M268.5,71.2 C275,71.2 279.6,73.8 281.6,77.8 L276,81.2 C274.5,78.5 271.8,77 268.3,77 C264.5,77 262.1,78.6 262.1,81.1 C262.1,83.5 264.2,84.7 269.4,86 L271.2,86.5 C278.4,88.2 282.4,91.5 282.4,97.6 C282.4,104.5 276.8,108.8 268.3,108.8 C261.2,108.8 256.2,105.6 254.2,100.8 L260,97.4 C261.6,100.8 264.6,103 268.7,103 C273.1,103 275.8,101.1 275.8,98.2 C275.8,95.4 273.7,94 268.2,92.6 L266.4,92.1 C259.6,90.4 255.6,87.4 255.6,81.5 C255.6,75.2 260.8,71.2 268.5,71.2 Z" />
 </vector>

@@ -23,14 +23,26 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+
+private val TV_SPEED_PRESETS = listOf(
+    0.5f to "0,5×",
+    0.75f to "0,75×",
+    0.95f to "0,95× (Kino-Tempo)",
+    1.0f to "1,0× (Normal)",
+    1.25f to "1,25×",
+    1.5f to "1,5×",
+    1.75f to "1,75×",
+    2.0f to "2,0×",
+)
 
 @Composable
 internal fun KairosPlayer(
@@ -43,8 +55,10 @@ internal fun KairosPlayer(
     hasNext: Boolean = false,
     autoPlayNext: Boolean = true,
     nightModeEnabled: Boolean = false,
+    playbackSpeed: Float = 1.0f,
     notice: String? = null,
     onNightModeChanged: (Boolean) -> Unit = {},
+    onPlaybackSpeedChanged: (Float) -> Unit = {},
     onProgress: (PlaybackEvent, PlaybackProgress) -> Unit = { _, _ -> },
     onNext: () -> Unit = {},
     onEpisode: (String) -> Unit = {},
@@ -54,6 +68,8 @@ internal fun KairosPlayer(
     val currentSources by rememberUpdatedState(sources)
     val progressCallback by rememberUpdatedState(onProgress)
     val nextCallback by rememberUpdatedState(onNext)
+    var currentSpeed by remember { mutableFloatStateOf(playbackSpeed.coerceIn(0.5f, 2.0f)) }
+
     val player = remember(context) {
         ExoPlayer.Builder(context).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -61,6 +77,7 @@ internal fun KairosPlayer(
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setPreferredAudioLanguage("de")
                 .build()
+            setPlaybackParameters(PlaybackParameters(currentSpeed))
         }
     }
     var selectedSource by remember { mutableStateOf<PlaybackSource?>(null) }
@@ -106,9 +123,7 @@ internal fun KairosPlayer(
         countdown = 0
         autoNextCancelled = false
         val uri = Uri.parse(source.url)
-        val http = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(12_000)
+        val http = OkHttpDataSource.Factory(KairosNetworkConfig.mediaClient)
             .setDefaultRequestProperties(source.headers)
         val subtitles = source.subtitles
             .filter { source.headers.isEmpty() || sameOrigin(uri, Uri.parse(it.url)) }
@@ -120,11 +135,17 @@ internal fun KairosPlayer(
             .setMimeType(source.mimeType).setSubtitleConfigurations(subtitles).build()
         val mediaSource = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).createMediaSource(media)
         player.setMediaSource(mediaSource, startMs)
+        player.setPlaybackParameters(PlaybackParameters(currentSpeed))
         player.playWhenReady = play
         player.prepare()
     }
 
     LaunchedEffect(nightModeEnabled) { nightModeRequested = nightModeEnabled }
+    LaunchedEffect(playbackSpeed) {
+        val clamped = playbackSpeed.coerceIn(0.5f, 2.0f)
+        currentSpeed = clamped
+        player.setPlaybackParameters(PlaybackParameters(clamped))
+    }
     LaunchedEffect(notice) { if (!notice.isNullOrBlank()) showControls() }
 
     DisposableEffect(player, context) {
@@ -351,16 +372,28 @@ internal fun KairosPlayer(
         )
         Box(Modifier.fillMaxSize().focusRequester(videoFocus).focusable(enabled = !controlsVisible))
         PlayerOverlay(
-            title = title, source = selectedSource?.label, positionMs = positionMs, durationMs = durationMs,
-            playing = playing, loading = buffering && !ended && error == null && sources.isNotEmpty(),
+            title = title,
+            source = selectedSource?.label,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            playing = playing,
+            loading = buffering && !ended && error == null && sources.isNotEmpty(),
             error = error ?: if (sources.isEmpty()) "Keine abspielbare Quelle gefunden." else null,
             notice = notice,
-            ended = ended, visible = controlsVisible, openOnTimeline = openOnTimeline,
-            hasNext = hasNext, hasEpisodes = episodes.isNotEmpty(),
+            ended = ended,
+            visible = controlsVisible,
+            openOnTimeline = openOnTimeline,
+            hasNext = hasNext,
+            hasEpisodes = episodes.isNotEmpty(),
             countdown = countdown,
-            segment = segment, nightMode = nightModeStatus, menu = menu,
-            onShowControls = ::showControls, onPlayPause = ::togglePlayback,
-            onSeek = ::seekBy, onSeekTo = ::seekTo,
+            segment = segment,
+            nightMode = nightModeStatus,
+            playbackSpeed = currentSpeed,
+            menu = menu,
+            onShowControls = ::showControls,
+            onPlayPause = ::togglePlayback,
+            onSeek = ::seekBy,
+            onSeekTo = ::seekTo,
             onSkip = { segment?.let { seekTo(it.endMs) } },
             onMenu = {
                 if (ended) autoNextCancelled = true
@@ -390,6 +423,13 @@ internal fun KairosPlayer(
                 PlayerMenu.EPISODES -> episodes.map { episode ->
                     PlayerOption(episode.title, episode.active) {
                         if (!episode.active) onEpisode(episode.id)
+                    }
+                }
+                PlayerMenu.SPEED -> TV_SPEED_PRESETS.map { (speed, label) ->
+                    PlayerOption(label, kotlin.math.abs(currentSpeed - speed) < 0.01f) {
+                        currentSpeed = speed
+                        player.setPlaybackParameters(PlaybackParameters(speed))
+                        onPlaybackSpeedChanged(speed)
                     }
                 }
                 PlayerMenu.AUDIO -> playbackTrackOptions(player, tracks, C.TRACK_TYPE_AUDIO)

@@ -35,6 +35,7 @@ import androidx.compose.ui.window.DialogProperties
 internal enum class PlayerMenu(val title: String) {
     SOURCES("Quelle wählen"),
     EPISODES("Episode wählen"),
+    SPEED("Geschwindigkeit"),
     AUDIO("Tonspur"),
     SUBTITLES("Untertitel"),
 }
@@ -67,6 +68,7 @@ internal fun PlayerOverlay(
     countdown: Int,
     segment: PlaybackSegment?,
     nightMode: NightModeStatus,
+    playbackSpeed: Float,
     menu: PlayerMenu?,
     onShowControls: () -> Unit,
     onPlayPause: () -> Unit,
@@ -80,7 +82,10 @@ internal fun PlayerOverlay(
     onClose: () -> Unit,
 ) {
     val timeline = remember { FocusRequester() }
-    // Focus order follows Arctic Fuse 2 VideoOSD.xml (control 6001 and timeline 8200).
+    val speedChanged = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.01f
+    val speedText = formatSpeedLabel(playbackSpeed)
+
+    // Fokus-Reihenfolge orientiert sich an Arctic Fuse 2 VideoOSD.xml.
     val actions = buildList {
         val label = when {
             ended -> "Von Anfang an"
@@ -101,11 +106,19 @@ internal fun PlayerOverlay(
         if (hasNext) add(OsdAction("next", "Nächste Folge", TvSymbol.NEXT, run = onNext))
         if (hasEpisodes) add(OsdAction("episodes", "Episoden", TvSymbol.EPISODES) { onMenu(PlayerMenu.EPISODES) })
         add(OsdAction("sources", "Quellen", TvSymbol.SOURCES) { onMenu(PlayerMenu.SOURCES) })
+        add(OsdAction("speed", "Tempo · $speedText", TvSymbol.SPEED, active = speedChanged) { onMenu(PlayerMenu.SPEED) })
         add(OsdAction("audio", "Tonspur", TvSymbol.AUDIO) { onMenu(PlayerMenu.AUDIO) })
         add(OsdAction("subtitles", "Untertitel", TvSymbol.SUBTITLES) { onMenu(PlayerMenu.SUBTITLES) })
         if (nightMode != NightModeStatus.UNAVAILABLE) {
-            add(OsdAction("night", if (nightMode == NightModeStatus.ACTIVE) "Nachtmodus an" else "Nachtmodus aus",
-                TvSymbol.MOON, nightMode == NightModeStatus.ACTIVE, onNightMode))
+            add(
+                OsdAction(
+                    "night",
+                    if (nightMode == NightModeStatus.ACTIVE) "Nachtmodus an" else "Nachtmodus aus",
+                    TvSymbol.MOON,
+                    nightMode == NightModeStatus.ACTIVE,
+                    onNightMode
+                )
+            )
         }
         add(OsdAction("close", "Player schließen", TvSymbol.CLOSE, run = onClose))
     }
@@ -134,10 +147,20 @@ internal fun PlayerOverlay(
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { showCallback() } })
         if (!visible && segment != null) {
-            TvLabel(segment.label, 14, Modifier.align(Alignment.BottomEnd).padding(25.dp)
-                .clip(RoundedCornerShape(24.dp)).background(Color(0xE622252C)).padding(horizontal = 16.dp, vertical = 10.dp))
+            TvLabel(
+                segment.label,
+                14,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(26.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(tvSurface.copy(alpha = 0.92f))
+                    .border(1.dp, tvPrimary.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                color = tvText,
+                weight = FontWeight.Bold
+            )
         }
-        // Fade timing adapted from NuvioTV's GPLv3 PlayerOverlayScaffold (a883c2a).
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.fillMaxSize(),
@@ -145,46 +168,68 @@ internal fun PlayerOverlay(
             exit = fadeOut(animationSpec = tween(200)),
         ) {
             Box(Modifier.fillMaxSize()) {
-                Column(Modifier.align(Alignment.TopStart).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.88f), Color.Transparent)))
-                    .padding(start = 32.dp, top = 24.dp, end = 32.dp, bottom = 38.dp)) {
-                    TvLabel(title, 29, weight = FontWeight.Bold, lines = 2)
-                    if (!source.isNullOrBlank()) {
-                        TvLabel(source, 14, Modifier.padding(top = 4.dp), color = tvMuted)
+                Column(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(tvBackground.copy(alpha = 0.90f), Color.Transparent)))
+                        .padding(start = 34.dp, top = 26.dp, end = 34.dp, bottom = 42.dp)
+                ) {
+                    TvLabel(title, 28, weight = FontWeight.Bold, lines = 2)
+                    val topSub = listOfNotNull(
+                        source?.takeIf(String::isNotBlank),
+                        if (speedChanged) "Tempo $speedText" else null
+                    ).joinToString("  ·  ")
+                    if (topSub.isNotBlank()) {
+                        TvLabel(topSub, 14, Modifier.padding(top = 4.dp), color = tvMuted)
                     }
                 }
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF6101115))))
-                        .padding(start = 32.dp, top = 53.dp, end = 32.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, tvBackground.copy(alpha = 0.96f))))
+                        .padding(start = 34.dp, top = 56.dp, end = 34.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (hasQuickAction) {
                         val label = if (cancelAuto) "Autoplay abbrechen · $countdown s" else segment!!.label
-                        TvButton(label, Modifier.align(Alignment.End).focusRequester(skipFocus)
-                            .focusProperties { down = if (durationMs > 0) timeline else primary },
+                        TvButton(
+                            text = label,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .focusRequester(skipFocus)
+                                .focusProperties { down = if (durationMs > 0) timeline else primary },
+                            primary = !cancelAuto,
                             onFocus = { if (it) focusedId = "quick" },
-                            onClick = if (cancelAuto) onCancelNext else onSkip)
+                            onClick = if (cancelAuto) onCancelNext else onSkip
+                        )
                     }
                     val status = error ?: notice?.takeIf(String::isNotBlank) ?: when {
-                        ended -> if (cancelAuto) "Nächste Folge" else "Wiedergabe beendet"
+                        ended -> if (cancelAuto) "Nächste Folge startet gleich …" else "Wiedergabe beendet"
                         loading -> "Stream wird geladen …"
                         else -> null
                     }
-                    if (status != null) TvLabel(status, 15, color = tvText, lines = 2)
+                    if (status != null) {
+                        TvLabel(status, 15, color = if (error != null) tvError else tvText, lines = 2)
+                    }
                     if (durationMs > 0L) {
                         SeekStrip(
                             positionMs, durationMs, timeline, primary, skipFocus.takeIf { hasQuickAction },
                             onShowControls, { focusedId = "timeline" }, onSeek, onSeekTo,
                         )
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         actions.forEachIndexed { index, action ->
                             val leftKey = ids.getOrNull(index - 1)
                             val rightKey = ids.getOrNull(index + 1)
-                            OsdButton(action,
-                                Modifier.focusRequester(requesters.getValue(action.id)).focusProperties {
+                            OsdButton(
+                                action = action,
+                                modifier = Modifier.focusRequester(requesters.getValue(action.id)).focusProperties {
                                     left = leftKey?.let(requesters::getValue) ?: FocusRequester.Cancel
                                     right = rightKey?.let(requesters::getValue) ?: FocusRequester.Cancel
                                     up = when {
@@ -202,9 +247,9 @@ internal fun PlayerOverlay(
                             )
                         }
                         Spacer(Modifier.weight(1f))
-                        val caption = if (focusedId == "timeline") "Spulen" else
+                        val caption = if (focusedId == "timeline") "Spulen (◄ −10 s / ► +30 s)" else
                             actions.firstOrNull { it.id == focusedId }?.label.orEmpty()
-                        TvLabel(caption, 13, color = tvMuted)
+                        TvLabel(caption, 14, color = tvMuted, weight = FontWeight.Medium)
                     }
                 }
             }
@@ -224,53 +269,70 @@ private fun SeekStrip(
     val interactionCallback by rememberUpdatedState(onInteraction)
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TvLabel(timestamp(position), 13, color = if (focused) tvText else tvMuted)
+            TvLabel(timestamp(position), 13, color = if (focused) tvText else tvMuted, weight = FontWeight.Medium)
             TvLabel("-" + timestamp((duration - position).coerceAtLeast(0)), 13, color = tvMuted)
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().height(28.dp).focusRequester(focusRequester)
-            .focusProperties { down = primary; up = quickAction ?: FocusRequester.Cancel }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (focused) {
-                    onFocus()
-                    onInteraction()
-                }
-            }
-            .onPreviewKeyEvent {
-                if (it.type != KeyEventType.KeyDown) false
-                else when (it.key) {
-                    Key.DirectionLeft -> { onSeek(-10_000L); onInteraction(); true }
-                    Key.DirectionRight -> { onSeek(30_000L); onInteraction(); true }
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { primary.focusSafely(); true }
-                    else -> false
-                }
-            }
-            .semantics {
-                contentDescription = "Wiedergabeposition"
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                setProgress {
-                    onSeekTo((it * duration).toLong())
-                    onInteraction()
-                    true
-                }
-            }
-            .focusable()
-            .pointerInput(duration) {
-                detectTapGestures { pointer ->
-                    if (size.width > 0) {
-                        seekCallback((pointer.x.div(size.width).coerceIn(0f, 1f) * duration).toLong())
-                        interactionCallback()
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .focusRequester(focusRequester)
+                .focusProperties { down = primary; up = quickAction ?: FocusRequester.Cancel }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (focused) {
+                        onFocus()
+                        onInteraction()
                     }
                 }
-            }) {
-            val diameter = if (focused) 15.dp else 9.dp
-            val track = if (focused) 5.dp else 3.dp
-            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(track).clip(CircleShape)
-                .background(Color.White.copy(alpha = if (focused) 0.42f else 0.23f))) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tvText))
+                .onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) false
+                    else when (it.key) {
+                        Key.DirectionLeft -> { onSeek(-10_000L); onInteraction(); true }
+                        Key.DirectionRight -> { onSeek(30_000L); onInteraction(); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { primary.focusSafely(); true }
+                        else -> false
+                    }
+                }
+                .semantics {
+                    contentDescription = "Wiedergabeposition"
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress {
+                        onSeekTo((it * duration).toLong())
+                        onInteraction()
+                        true
+                    }
+                }
+                .focusable()
+                .pointerInput(duration) {
+                    detectTapGestures { pointer ->
+                        if (size.width > 0) {
+                            seekCallback((pointer.x.div(size.width).coerceIn(0f, 1f) * duration).toLong())
+                            interactionCallback()
+                        }
+                    }
+                }
+        ) {
+            val diameter = if (focused) 16.dp else 10.dp
+            val track = if (focused) 6.dp else 4.dp
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .height(track)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = if (focused) 0.34f else 0.20f))
+            ) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(tvPrimary))
             }
-            Box(Modifier.align(Alignment.CenterStart).offset(x = (maxWidth - diameter) * fraction)
-                .size(diameter).clip(CircleShape).background(tvText))
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (maxWidth - diameter) * fraction)
+                    .size(diameter)
+                    .clip(CircleShape)
+                    .background(if (focused) tvPlayFill else tvPrimaryLight)
+            )
         }
     }
 }
@@ -278,20 +340,36 @@ private fun SeekStrip(
 @Composable
 private fun OsdButton(action: OsdAction, modifier: Modifier, primary: Boolean, onFocus: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val iconColor = if (focused) Color(0xFF13151A) else tvText
+    val iconColor = when {
+        focused -> tvOnPlay
+        action.active -> tvPrimaryLight
+        else -> tvText
+    }
     val fill = when {
-        focused -> tvText
-        action.active -> Color(0xFF484E5A)
-        primary -> Color(0xFF30343E)
+        focused -> tvPlayFill
+        action.active -> tvPrimary.copy(alpha = 0.28f)
+        primary -> tvPanel
         else -> Color.White.copy(alpha = 0.10f)
     }
-    Box(modifier.size(if (primary) 52.dp else 43.dp).onFocusChanged {
-        focused = it.isFocused
-        if (focused) onFocus()
-    }.clip(CircleShape).background(fill)
-        .semantics { contentDescription = action.label }
-        .clickable(role = Role.Button, onClick = action.run),
-        contentAlignment = Alignment.Center) {
+    val borderColor = when {
+        focused -> tvPrimaryLight
+        action.active -> tvPrimary.copy(alpha = 0.72f)
+        else -> Color.Transparent
+    }
+    Box(
+        modifier
+            .size(if (primary) 52.dp else 44.dp)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (focused) onFocus()
+            }
+            .clip(CircleShape)
+            .background(fill)
+            .border(if (focused || action.active) 1.5.dp else 0.dp, borderColor, CircleShape)
+            .semantics { contentDescription = action.label }
+            .clickable(role = Role.Button, onClick = action.run),
+        contentAlignment = Alignment.Center
+    ) {
         ArcticIcon(action.symbol, iconColor, size = if (primary) 20 else 16)
     }
 }
@@ -306,21 +384,35 @@ internal fun PlayerPicker(title: String, options: List<PlayerOption>, close: () 
             withFrameNanos { }
             firstFocus.focusSafely()
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.46f))
-            .padding(horizontal = 30.dp, vertical = 26.dp)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .padding(horizontal = 32.dp, vertical = 26.dp)
+        ) {
             Column(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 440.dp)
-                    .fillMaxWidth(0.52f).clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xF71B1E26)).padding(20.dp),
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(0.52f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(tvSurface)
+                    .border(1.dp, tvBorder, RoundedCornerShape(16.dp))
+                    .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TvLabel(title, 25, weight = FontWeight.Bold)
+                TvLabel(title, 24, weight = FontWeight.Bold)
                 if (options.isNotEmpty()) {
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         itemsIndexed(options) { index, option ->
-                            TvButton((if (option.selected) "✓   " else "") + option.label,
-                                Modifier.fillMaxWidth().then(
+                            TvButton(
+                                text = (if (option.selected) "✓  " else "") + option.label,
+                                modifier = Modifier.fillMaxWidth().then(
                                     if (index == firstIndex) Modifier.focusRequester(firstFocus) else Modifier
                                 ),
                                 selected = option.selected,
@@ -331,10 +423,15 @@ internal fun PlayerPicker(title: String, options: List<PlayerOption>, close: () 
                         }
                     }
                 } else {
-                    TvLabel("Keine Auswahl verfügbar.", 16, color = tvMuted)
+                    TvLabel("Keine Auswahl verfügbar.", 15, color = tvMuted)
                     Spacer(Modifier.weight(1f))
                 }
-                TvButton("Zurück", if (options.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier, onClick = close)
+                TvButton(
+                    text = "Zurück",
+                    modifier = if (options.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                    symbol = TvSymbol.CLOSE,
+                    onClick = close
+                )
             }
         }
     }
