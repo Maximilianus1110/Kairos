@@ -51,7 +51,9 @@ private data class TvPlaybackSession(
     val resume: LibraryProgress?,
     val details: TmdbDetails,
     val episode: TmdbEpisode?,
-    val seasonEpisodes: List<TmdbEpisode>
+    val seasonEpisodes: List<TmdbEpisode>,
+    val castPositionMs: Long? = null,
+    val isCastSession: Boolean = false
 )
 
 private data class TvSourcePickerState(
@@ -103,18 +105,35 @@ private fun MainActivity.TvExperience(
     val allProviders = remember(resolver) { resolver.availableProviders() }
     val allProviderIds = remember(allProviders) { allProviders.map { it.id } }
 
-    // Einmalige TMDB-Token-Einrichtung bei Erststart
+    var showQrSetup by remember { mutableStateOf(false) }
+    var tokenRefreshKey by remember { mutableIntStateOf(0) }
+
+    // Einmalige TMDB-Token-Einrichtung bei Erststart (bequem per QR-Code oder Fernbedienung)
     if (!settings.hasEffectiveTmdbToken) {
-        TvSetupScreen(
-            onValidateAndSave = { candidate ->
-                val ok = tmdb.validateToken(candidate)
-                if (ok) {
-                    prefs.saveTmdbToken(candidate)
-                    tmdb.clearCache()
+        Box(Modifier.fillMaxSize()) {
+            TvSetupScreen(
+                onOpenQrSetup = { showQrSetup = true },
+                onValidateAndSave = { candidate ->
+                    val ok = tmdb.validateToken(candidate)
+                    if (ok) {
+                        prefs.saveTmdbToken(candidate)
+                        tmdb.clearCache()
+                    }
+                    ok
                 }
-                ok
+            )
+            if (showQrSetup) {
+                TvQrSetupDialog(
+                    context = applicationContext,
+                    prefs = prefs,
+                    tmdb = tmdb,
+                    sync = sync,
+                    onCatalogUpdated = { showQrSetup = false },
+                    onTokensChanged = { tokenRefreshKey++ },
+                    onDismiss = { showQrSetup = false }
+                )
             }
-        )
+        }
         return
     }
 
@@ -146,6 +165,52 @@ private fun MainActivity.TvExperience(
     var playbackCounter by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<TvPlaybackSession?>(null) }
     var segments by remember { mutableStateOf<List<PlaybackSegment>>(emptyList()) }
+
+    // Lokaler WLAN-Cast-Empfänger für direkte Übergabe von Kairos Mobile -> Kairos TV
+    DisposableEffect(Unit) {
+        val castServer = TvCastReceiverServer(applicationContext) { incoming ->
+            runOnUiThread {
+                resolveJob?.cancel()
+                sourcePicker = null
+                showQrSetup = false
+                detailNotice = ""
+                notice = ""
+                playbackCounter++
+                segments = emptyList()
+                val fullTitle = if (incoming.subtitle.isNotBlank()) {
+                    "${incoming.title} · ${incoming.subtitle}"
+                } else {
+                    incoming.title
+                }
+                val syntheticDetails = TmdbDetails(
+                    id = 0,
+                    kind = MediaKind.MOVIE,
+                    title = incoming.title
+                )
+                val syntheticItem = LibraryItem(
+                    provider = "cast",
+                    id = "cast:$playbackCounter",
+                    title = incoming.title
+                )
+                playing = TvPlaybackSession(
+                    sessionId = playbackCounter,
+                    title = fullTitle,
+                    libraryItem = syntheticItem,
+                    sources = incoming.sources,
+                    resume = null,
+                    details = syntheticDetails,
+                    episode = null,
+                    seasonEpisodes = emptyList(),
+                    castPositionMs = incoming.positionMs,
+                    isCastSession = true
+                )
+            }
+        }
+        castServer.start()
+        onDispose {
+            castServer.stop()
+        }
+    }
 
     fun closePlayer() {
         resolveJob?.cancel()
@@ -711,8 +776,9 @@ private fun MainActivity.TvExperience(
         else -> ""
     }
 
-    BackHandler(enabled = sourcePicker != null || playing != null || detailStack.isNotEmpty() || section != TvSection.HOME) {
+    BackHandler(enabled = showQrSetup || sourcePicker != null || playing != null || detailStack.isNotEmpty() || section != TvSection.HOME) {
         when {
+            showQrSetup -> showQrSetup = false
             sourcePicker != null -> {
                 resolveJob?.cancel()
                 sourcePicker = null
@@ -736,7 +802,7 @@ private fun MainActivity.TvExperience(
             section = section,
             shelves = shelves,
             status = browseStatus,
-            visible = detailStack.isEmpty() && playing == null && sourcePicker == null,
+            visible = !showQrSetup && detailStack.isEmpty() && playing == null && sourcePicker == null,
             recentSearches = settings.recentSearches,
             resolveLogo = { kind, id -> tmdb.logoUrl(kind, id) },
             onSection = { destination ->
@@ -767,14 +833,18 @@ private fun MainActivity.TvExperience(
                 }
             },
             onLoadMoreShelf = ::loadMoreForShelf,
-            settings = { modifier ->
+            settings = { modifier, navBackFocus, isTopNav ->
                 TvPreferences(
                     modifier = modifier,
+                    navBackFocus = navBackFocus,
+                    isTopNav = isTopNav,
                     sync = sync,
                     prefs = prefs,
                     settings = settings,
                     tmdb = tmdb,
                     providers = allProviders,
+                    tokenRefreshKey = tokenRefreshKey,
+                    onOpenQrSetup = { showQrSetup = true },
                     onCatalogInvalidated = {
                         genreBuckets = emptyMap()
                         catalogVersion++
@@ -899,8 +969,9 @@ private fun MainActivity.TvExperience(
                 KairosPlayer(
                     title = active.title,
                     sources = active.sources,
-                    initialPositionMs = active.resume?.positionMs ?: 0L,
-                    initialProgressFraction = active.resume?.takeIf { it.durationMs <= 0L }
+                    initialPositionMs = active.castPositionMs ?: active.resume?.positionMs ?: 0L,
+                    initialProgressFraction = if (active.castPositionMs != null) null else active.resume
+                        ?.takeIf { it.durationMs <= 0L }
                         ?.let { (it.progressPercent / 100.0).toFloat() },
                     segments = segments,
                     episodes = active.seasonEpisodes.map { ep ->
@@ -921,17 +992,19 @@ private fun MainActivity.TvExperience(
                     onNightModeChanged = prefs::setNightMode,
                     onPlaybackSpeedChanged = prefs::setPlaybackSpeed,
                     onProgress = { event, progress ->
-                        sync.saveProgress(
-                            item = active.libraryItem,
-                            positionMs = progress.positionMs,
-                            durationMs = progress.durationMs,
-                            event = when (event) {
-                                PlaybackEvent.START -> SyncPlaybackEvent.START
-                                PlaybackEvent.PAUSE -> SyncPlaybackEvent.PAUSE
-                                PlaybackEvent.STOP -> SyncPlaybackEvent.STOP
-                                PlaybackEvent.PROGRESS -> SyncPlaybackEvent.LOCAL
-                            }
-                        )
+                        if (!active.isCastSession) {
+                            sync.saveProgress(
+                                item = active.libraryItem,
+                                positionMs = progress.positionMs,
+                                durationMs = progress.durationMs,
+                                event = when (event) {
+                                    PlaybackEvent.START -> SyncPlaybackEvent.START
+                                    PlaybackEvent.PAUSE -> SyncPlaybackEvent.PAUSE
+                                    PlaybackEvent.STOP -> SyncPlaybackEvent.STOP
+                                    PlaybackEvent.PROGRESS -> SyncPlaybackEvent.LOCAL
+                                }
+                            )
+                        }
                     },
                     onNext = {
                         nextEpisode?.let { next ->
@@ -949,6 +1022,23 @@ private fun MainActivity.TvExperience(
                     onClose = ::closePlayer
                 )
             }
+        }
+
+        if (showQrSetup) {
+            TvQrSetupDialog(
+                context = applicationContext,
+                prefs = prefs,
+                tmdb = tmdb,
+                sync = sync,
+                onCatalogUpdated = {
+                    genreBuckets = emptyMap()
+                    catalogVersion++
+                },
+                onTokensChanged = {
+                    tokenRefreshKey++
+                },
+                onDismiss = { showQrSetup = false }
+            )
         }
     }
 }

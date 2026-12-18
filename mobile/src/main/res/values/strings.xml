@@ -179,6 +179,7 @@
     <string name="player_nightmode">Nachtmodus</string>
     <string name="player_rotate">Ausrichtung wechseln</string>
     <string name="player_pip">Bild-in-Bild</string>
+    <string name="player_cast">An Fernseher senden</string>
     <string name="player_next_episode">Nächste Episode</string>
     <string name="player_next_countdown">Nächste Episode in %1$d Sek.</string>
     <string name="player_buffering">Wird gepuffert…</string>

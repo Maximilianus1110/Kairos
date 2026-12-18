@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import de.kairos.mobile.cast.KairosCastManager
 import de.kairos.shared.catalog.IntroDbClient
 import de.kairos.shared.catalog.TmdbClient
 import de.kairos.shared.model.ResolvedMediaSource
@@ -50,6 +51,7 @@ class KairosAppContainer(context: Context) {
     val resolver = KairosStreamResolver()
     val introDb = IntroDbClient()
     val sync: AndroidSyncRepository = AndroidSyncRepository.get(appContext)
+    val castManager = KairosCastManager(appContext)
 
     private val _playback = MutableStateFlow<MobilePlaybackRequest?>(null)
     val playback: StateFlow<MobilePlaybackRequest?> = _playback.asStateFlow()
