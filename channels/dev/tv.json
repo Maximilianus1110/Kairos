@@ -2,11 +2,11 @@
   "branch": "dev",
   "channel": "dev",
   "app": "tv",
-  "versionName": "0.6.0-dev.2",
-  "versionCode": 10002,
-  "commitSha": "b0941f1",
-  "commitMessage": "Add automated GitHub Actions APK pipeline and multi-branch in-app updater (main/dev) ",
-  "builtAt": "2026-12-18T09:16:03Z",
+  "versionName": "0.6.0-dev.4",
+  "versionCode": 10004,
+  "commitSha": "1bdd7f5",
+  "commitMessage": "TV D-Pad-Navigation, QR-Code WLAN-Setup und Mobile->TV Google Cast + Direkt-Cast ",
+  "builtAt": "2026-12-18T12:58:04Z",
   "apkPath": "channels/dev/Kairos-TV.apk",
-  "apkSize": 3241362
+  "apkSize": 3290574
 }
