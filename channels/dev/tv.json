@@ -2,11 +2,11 @@
   "branch": "dev",
   "channel": "dev",
   "app": "tv",
-  "versionName": "0.6.0-dev.15",
-  "versionCode": 10015,
-  "commitSha": "186857e",
-  "commitMessage": "Add visible WebView verification flow, browser cookie sync, and Filmpalast/AniWorld series fixes ",
-  "builtAt": "2026-12-18T18:03:42Z",
+  "versionName": "0.6.0-dev.17",
+  "versionCode": 10017,
+  "commitSha": "708438b",
+  "commitMessage": "Harden and prioritize VOE resolver and extend Mixdrop/VidHide/Vidmoly support ",
+  "builtAt": "2026-12-18T18:49:52Z",
   "apkPath": "channels/dev/Kairos-TV.apk",
-  "apkSize": 3356106
+  "apkSize": 3372494
 }
