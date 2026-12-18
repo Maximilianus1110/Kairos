@@ -1,0 +1,12 @@
+{
+  "branch": "main",
+  "channel": "main",
+  "app": "tv",
+  "versionName": "0.6.0",
+  "versionCode": 10001,
+  "commitSha": "b0941f1",
+  "commitMessage": "Add automated GitHub Actions APK pipeline and multi-branch in-app updater (main/dev) ",
+  "builtAt": "2026-12-18T09:15:25Z",
+  "apkPath": "channels/main/Kairos-TV.apk",
+  "apkSize": 3241354
+}
