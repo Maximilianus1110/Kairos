@@ -1,0 +1,43 @@
+name: Kairos iOS
+on:
+  push:
+    branches: [feature/ios-ipados, dev, main]
+    paths: ['ios/**', 'shared/src/commonMain/**', 'engine/src/commonMain/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.arch }}-${{ hashFiles('ios/core/build.gradle.kts') }}
+      - name: Shared logic and iOS frameworks
+        run: |
+          xcodebuild -version
+          ./gradlew -p ios/core jvmTest linkDebugFrameworkIosSimulatorArm64 linkDebugFrameworkIosArm64
+      - name: Build and test Kairos
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          bash build.sh
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kairos-iOS
+          path: ios/build/Kairos-iOS.ipa
+          if-no-files-found: error

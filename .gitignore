@@ -8,3 +8,9 @@ local.properties
 *.keystore
 .env
 *.apk
+*.ipa
+*.xcuserstate
+ios/Kairos.xcodeproj/
+ios/DerivedData/
+ios/Pods/
+ios/Kairos.xcworkspace/
