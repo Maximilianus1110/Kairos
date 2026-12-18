@@ -769,20 +769,26 @@ internal fun TvSourcePickerDialog(
                             )
                         }
                     } else if (!update.isLoading) {
+                        val gate = update.fallbackGate
                         item("empty-hint") {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(tvBackground.copy(alpha = 0.72f))
-                                    .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
+                                    .border(
+                                        1.dp,
+                                        if (gate != null) tvWarning.copy(alpha = 0.65f) else tvBorder,
+                                        RoundedCornerShape(12.dp)
+                                    )
                                     .padding(14.dp)
                             ) {
                                 TvLabel(
-                                    "Tipp: Falls viele Anbieter als blockiert oder nicht erreichbar markiert sind, wechsle in den Einstellungen unter Netzwerk & DNS auf Cloudflare oder Quad9 DoH.",
+                                    gate?.userMessage()
+                                        ?: "Tipp: Falls viele Anbieter als blockiert oder nicht erreichbar markiert sind, wechsle in den Einstellungen unter Netzwerk & DNS auf Cloudflare oder Quad9 DoH.",
                                     size = 13,
-                                    color = tvMuted,
-                                    lines = 3
+                                    color = if (gate != null) tvText else tvMuted,
+                                    lines = 4
                                 )
                             }
                         }
@@ -910,6 +916,8 @@ private fun SourceRowItem(
 private fun ProviderDiagnosticRow(result: ProviderCheckResult) {
     val (statusText, statusColor) = when (result.outcome) {
         ProviderCheckOutcome.FOUND -> "${result.streamCount} Streams" to tvSuccess
+        ProviderCheckOutcome.LOGIN_REQUIRED -> (result.detail ?: "Login erforderlich") to tvWarning
+        ProviderCheckOutcome.CAPTCHA_REQUIRED -> (result.detail ?: "CAPTCHA erforderlich") to tvWarning
         ProviderCheckOutcome.MATCH_NO_STREAMS -> (result.detail ?: "Hoster nicht auflösbar") to tvWarning
         ProviderCheckOutcome.NO_MATCH -> (result.detail ?: "Kein Treffer") to tvSubtle
         ProviderCheckOutcome.UNREACHABLE -> (result.detail ?: "Nicht erreichbar") to tvError

@@ -259,6 +259,8 @@ data class ResolvedMediaSource(
 
 enum class ProviderCheckOutcome {
     FOUND,
+    LOGIN_REQUIRED,
+    CAPTCHA_REQUIRED,
     NO_MATCH,
     MATCH_NO_STREAMS,
     UNREACHABLE
@@ -269,8 +271,38 @@ data class ProviderCheckResult(
     val providerName: String,
     val outcome: ProviderCheckOutcome,
     val streamCount: Int = 0,
-    val detail: String? = null
+    val detail: String? = null,
+    val blockedHosters: List<String> = emptyList(),
+    val supportsAccountLogin: Boolean = false
 )
+
+/**
+ * Wird ausschließlich gesetzt, wenn alle Anbieter geprüft wurden, kein freier Hoster
+ * aufgelöst werden konnte und als letzter möglicher Weg nur noch Login- oder CAPTCHA-geschützte Hoster vorliegen.
+ */
+data class FallbackStreamGate(
+    val reason: de.kairos.tv.StreamGateReason,
+    val providerIds: List<String>,
+    val providerNames: List<String>,
+    val hosters: List<String> = emptyList(),
+    val supportsAccountLogin: Boolean = false
+) {
+    fun userMessage(): String {
+        val providersText = providerNames.distinct().joinToString(", ")
+        val hostersSuffix = hosters.distinct().takeIf { it.isNotEmpty() }
+            ?.let { " (${it.joinToString(", ")})" }.orEmpty()
+        return when (reason) {
+            de.kairos.tv.StreamGateReason.LOGIN_REQUIRED ->
+                "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix benötigt einen Account-Login in den Einstellungen."
+            de.kairos.tv.StreamGateReason.CAPTCHA_REQUIRED ->
+                if (supportsAccountLogin) {
+                    "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix verlangt ein CAPTCHA – ein Account-Login in den Einstellungen kann helfen."
+                } else {
+                    "Kein frei auflösbarer Hoster gefunden. $providersText$hostersSuffix verlangt ein CAPTCHA bzw. Bot-Schutz."
+                }
+        }
+    }
+}
 
 /**
  * Fortschritts-Update während der parallelen Quellen-Auflösung.
@@ -281,5 +313,6 @@ data class SourceResolutionUpdate(
     val checkedProviders: Int,
     val totalProviders: Int,
     val failedProviders: List<String> = emptyList(),
-    val providerResults: List<ProviderCheckResult> = emptyList()
+    val providerResults: List<ProviderCheckResult> = emptyList(),
+    val fallbackGate: FallbackStreamGate? = null
 )

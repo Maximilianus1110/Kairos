@@ -157,6 +157,13 @@
     <string name="profile_tmdb_dev_default">Entwicklungs-Standard aktiv</string>
     <string name="profile_tmdb_missing">Nicht eingerichtet</string>
     <string name="profile_tmdb_change">Ändern</string>
+    <string name="profile_group_provider_accounts">Anbieter-Logins</string>
+    <string name="profile_provider_accounts_subtitle">Für Seiten mit Account-Pflicht (verschlüsselt)</string>
+    <string name="profile_provider_account_missing">Kein Konto hinterlegt</string>
+    <string name="profile_provider_account_login">Anmelden</string>
+    <string name="profile_provider_account_email_hint">E-Mail-Adresse</string>
+    <string name="profile_provider_account_password_hint">Passwort</string>
+    <string name="profile_provider_account_dialog_hint">Zugangsdaten werden verschlüsselt auf deinem Gerät gespeichert und nur für geschützte Links dieses Anbieters verwendet.</string>
     <string name="profile_group_providers">xStream-Anbieter</string>
     <string name="profile_providers_subtitle">%1$d von %2$d Anbietern aktiv</string>
     <string name="profile_provider_series_badge">Filme &amp; Serien</string>

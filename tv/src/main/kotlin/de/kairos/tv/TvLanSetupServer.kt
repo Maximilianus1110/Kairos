@@ -22,6 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import de.kairos.shared.catalog.TmdbClient
+import de.kairos.shared.model.ProviderAccountTransfer
+import de.kairos.shared.model.SourceSelectionMode
+import de.kairos.shared.model.TvSetupApiResponse
+import de.kairos.shared.model.TvSetupLink
+import de.kairos.shared.model.TvSetupTransferPayload
 import de.kairos.shared.storage.KairosPreferences
 import de.kairos.shared.util.QrCodeGenerator
 import kotlinx.coroutines.CancellationException
@@ -39,15 +44,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.SecureRandom
-
-internal data class LanSetupSubmission(
-    val tmdbToken: String,
-    val traktClientId: String,
-    val traktClientSecret: String,
-    val githubToken: String,
-    val updateBranch: String,
-    val dnsMode: String
-)
 
 internal data class LanSetupResult(
     val ok: Boolean,
@@ -106,12 +102,14 @@ internal fun generateQrBitmap(content: String, sizePx: Int = 520): ImageBitmap? 
 }.getOrNull()
 
 /**
- * Temporärer, mit Einmal-Token geschützter lokaler WLAN-HTTP-Server für die bequeme
- * Smartphone-Einrichtung von TMDB, Trakt, GitHub-Updater, Update-Branch & DNS auf dem TV.
+ * Temporärer, mit Einmal-Token geschützter lokaler WLAN-HTTP-Server für die Smartphone-Einrichtung:
+ * - Wenn Kairos Mobile auf dem Android-Handy installiert ist, öffnet die Seite automatisch die App
+ *   über `intent://tv-setup?...` (mit Fallback auf die Web-Eingabeseite) und empfängt alle Daten per `/api`.
+ * - Ohne installierte Kairos-App lassen sich Tokens, Anbieter-Logins und Einstellungen direkt im Browser eingeben.
  */
 internal class TvLanSetupServer(
     private val currentStateProvider: () -> Map<String, String>,
-    private val onSubmit: suspend (LanSetupSubmission) -> LanSetupResult
+    private val onSubmit: suspend (TvSetupTransferPayload) -> LanSetupResult
 ) {
     private val token: String = buildString {
         val chars = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -158,16 +156,35 @@ internal class TvLanSetupServer(
             val requestLine = lines.firstOrNull().orEmpty().split(" ")
             if (requestLine.size < 2) return
             val method = requestLine[0].uppercase()
-            val path = requestLine[1].substringBefore("?")
+            val rawTarget = requestLine[1]
+            val path = rawTarget.substringBefore("?")
+            val query = rawTarget.substringAfter("?", "")
             val expectedPath = "/s/$token"
+            val apiPath = "$expectedPath/api"
 
-            if (path != expectedPath) {
-                writeHtml(output, 404, "<h1>Ungültiger Setup-Link</h1><p>Bitte QR-Code am Fernseher erneut scannen.</p>")
+            if (path != expectedPath && path != apiPath) {
+                writeResponse(output, 404, "text/html; charset=utf-8", "<h1>Ungültiger Setup-Link</h1><p>Bitte QR-Code am Fernseher erneut scannen.</p>")
                 return
             }
 
-            if (method == "GET") {
-                writeHtml(output, 200, buildFormHtml(expectedPath, currentStateProvider(), null))
+            if (method == "GET" && path == expectedPath) {
+                val userAgent = lines.drop(1)
+                    .firstOrNull { it.startsWith("User-Agent:", ignoreCase = true) }
+                    ?.substringAfter(":")?.trim().orEmpty()
+                val isAndroid = "android" in userAgent.lowercase()
+                val isManual = "manual=1" in query
+                writeResponse(
+                    output,
+                    200,
+                    "text/html; charset=utf-8",
+                    buildFormHtml(
+                        actionPath = expectedPath,
+                        fullUrl = url.orEmpty(),
+                        state = currentStateProvider(),
+                        result = null,
+                        autoLaunchApp = isAndroid && !isManual
+                    )
+                )
                 return
             }
 
@@ -177,7 +194,7 @@ internal class TvLanSetupServer(
                     ?.substringAfter(":")
                     ?.trim()
                     ?.toIntOrNull()
-                    ?.coerceIn(0, 32_768) ?: 0
+                    ?.coerceIn(0, 65_536) ?: 0
 
                 val bodyBuf = ByteArray(contentLength)
                 var readTotal = 0
@@ -186,21 +203,65 @@ internal class TvLanSetupServer(
                     if (count < 0) break
                     readTotal += count
                 }
-                val params = parseForm(String(bodyBuf, 0, readTotal, Charsets.UTF_8))
-                val submission = LanSetupSubmission(
-                    tmdbToken = params["tmdb"].orEmpty().trim(),
-                    traktClientId = params["trakt_id"].orEmpty().trim(),
-                    traktClientSecret = params["trakt_secret"].orEmpty().trim(),
-                    githubToken = params["github"].orEmpty().trim(),
-                    updateBranch = params["branch"].orEmpty().trim(),
-                    dnsMode = params["dns"].orEmpty().trim()
+                val rawBody = String(bodyBuf, 0, readTotal, Charsets.UTF_8)
+
+                if (path == apiPath) {
+                    val payload = TvSetupTransferPayload.fromJson(rawBody)
+                    if (payload == null) {
+                        writeResponse(
+                            output,
+                            400,
+                            "application/json; charset=utf-8",
+                            TvSetupApiResponse(false, listOf("Ungültiges Übertragungsformat.")).toJson()
+                        )
+                        return
+                    }
+                    val result = runBlocking { onSubmit(payload) }
+                    writeResponse(
+                        output,
+                        200,
+                        "application/json; charset=utf-8",
+                        TvSetupApiResponse(result.ok, result.messages).toJson()
+                    )
+                    return
+                }
+
+                val params = parseForm(rawBody)
+                val accounts = buildList {
+                    val sEmail = params["serienstream_email"].orEmpty().trim()
+                    val sPass = params["serienstream_password"].orEmpty().trim()
+                    if (sEmail.isNotBlank() && sPass.isNotBlank()) {
+                        add(ProviderAccountTransfer("serienstream", sEmail, sPass))
+                    }
+                    val aEmail = params["aniworld_email"].orEmpty().trim()
+                    val aPass = params["aniworld_password"].orEmpty().trim()
+                    if (aEmail.isNotBlank() && aPass.isNotBlank()) {
+                        add(ProviderAccountTransfer("aniworld", aEmail, aPass))
+                    }
+                }
+                val submission = TvSetupTransferPayload(
+                    tmdbToken = params["tmdb"].orEmpty().trim().takeIf(String::isNotBlank),
+                    traktClientId = params["trakt_id"].orEmpty().trim().takeIf(String::isNotBlank),
+                    traktClientSecret = params["trakt_secret"].orEmpty().trim().takeIf(String::isNotBlank),
+                    githubToken = params["github"].orEmpty().trim().takeIf(String::isNotBlank),
+                    providerAccounts = accounts,
+                    updateBranch = params["branch"].orEmpty().trim().takeIf(String::isNotBlank),
+                    dnsMode = params["dns"].orEmpty().trim().takeIf(String::isNotBlank),
+                    sourceSelectionMode = params["source_mode"].orEmpty().trim().takeIf(String::isNotBlank),
+                    autoPlayNext = params["autoplay"]?.let { it == "1" || it.equals("true", true) },
+                    nightMode = params["nightmode"]?.let { it == "1" || it.equals("true", true) }
                 )
                 val result = runBlocking { onSubmit(submission) }
-                writeHtml(output, 200, buildFormHtml(expectedPath, currentStateProvider(), result))
+                writeResponse(
+                    output,
+                    200,
+                    "text/html; charset=utf-8",
+                    buildFormHtml(expectedPath, url.orEmpty(), currentStateProvider(), result, autoLaunchApp = false)
+                )
                 return
             }
 
-            writeHtml(output, 405, "<p>Methode nicht unterstützt.</p>")
+            writeResponse(output, 405, "text/html; charset=utf-8", "<p>Methode nicht unterstützt.</p>")
         }
     }
 
@@ -228,16 +289,17 @@ internal class TvLanSetupServer(
                 k to v
             }.toMap()
 
-    private fun writeHtml(output: OutputStream, status: Int, html: String) {
-        val body = html.toByteArray(Charsets.UTF_8)
+    private fun writeResponse(output: OutputStream, status: Int, contentType: String, payload: String) {
+        val body = payload.toByteArray(Charsets.UTF_8)
         val statusText = when (status) {
             200 -> "OK"
+            400 -> "Bad Request"
             404 -> "Not Found"
             else -> "Error"
         }
         val header = buildString {
             append("HTTP/1.1 $status $statusText\r\n")
-            append("Content-Type: text/html; charset=utf-8\r\n")
+            append("Content-Type: $contentType\r\n")
             append("Content-Length: ${body.size}\r\n")
             append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n\r\n")
@@ -253,12 +315,46 @@ internal class TvLanSetupServer(
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
 
-    private fun buildFormHtml(actionPath: String, state: Map<String, String>, result: LanSetupResult?): String {
+    private fun buildFormHtml(
+        actionPath: String,
+        fullUrl: String,
+        state: Map<String, String>,
+        result: LanSetupResult?,
+        autoLaunchApp: Boolean
+    ): String {
         val tmdbStatus = state["tmdbStatus"].orEmpty()
         val traktStatus = state["traktStatus"].orEmpty()
         val ghStatus = state["ghStatus"].orEmpty()
+        val serienstreamStatus = state["serienstreamStatus"] ?: "Nicht hinterlegt"
+        val aniworldStatus = state["aniworldStatus"] ?: "Nicht hinterlegt"
         val curBranch = state["branch"] ?: "main"
         val curDns = state["dns"] ?: "CLOUDFLARE"
+        val curSourceMode = state["sourceMode"] ?: "AUTO_PLAY"
+        val curAutoPlay = state["autoPlayNext"] != "false"
+        val curNightMode = state["nightMode"] == "true"
+
+        val intentUrl = if (fullUrl.isNotBlank()) TvSetupLink.buildAndroidIntentUrl(fullUrl) else ""
+        val autoLaunchScript = if (autoLaunchApp && intentUrl.isNotBlank()) {
+            """
+            <script>
+              (function () {
+                try {
+                  window.location.replace("${esc(intentUrl)}");
+                } catch (e) {}
+              })();
+            </script>
+            """.trimIndent()
+        } else ""
+
+        val appHandoffCard = if (intentUrl.isNotBlank()) {
+            """
+            <div class="card" style="border-color:#329BFF">
+              <strong style="color:#72D9FF">Kairos-App auf diesem Handy installiert?</strong>
+              <div class="hint">Lies TMDB-Token, Trakt-Login, Anbieter-Logins und Einstellungen direkt aus der Kairos-App aus und sende sie mit einem Tipp an den Fernseher.</div>
+              <a class="btn-primary" href="${esc(intentUrl)}">Daten aus Kairos-App übernehmen ↗</a>
+            </div>
+            """.trimIndent()
+        } else ""
 
         val resultBanner = if (result != null) {
             val borderColor = if (result.ok) "#43D19E" else "#F4BD60"
@@ -288,6 +384,7 @@ internal class TvLanSetupServer(
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width,initial-scale=1" />
               <title>Kairos TV · Einrichtung</title>
+              $autoLaunchScript
               <style>
                 :root { color-scheme: dark; }
                 body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#070B12; color:#F5F7FC; padding:20px 16px 40px; }
@@ -295,8 +392,8 @@ internal class TvLanSetupServer(
                 h1 { margin:0; font-size:24px; letter-spacing:-0.01em; }
                 .sub { color:#B4BDCB; font-size:14px; margin-top:4px; }
                 .card { background:#101722; border:1px solid #293544; border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:10px; }
-                label { font-size:13px; font-weight:600; color:#72D9FF; display:block; margin-bottom:4px; }
-                .hint { font-size:12px; color:#8793A5; margin-bottom:6px; }
+                label { font-size:13px; font-weight:600; color:#72D9FF; display:block; margin-bottom:2px; }
+                .hint { font-size:12px; color:#8793A5; margin-bottom:4px; }
                 input, select { width:100%; box-sizing:border-box; padding:12px 13px; border-radius:10px; border:1px solid #293544; background:#070B12; color:#F5F7FC; font-size:15px; }
                 input:focus, select:focus { outline:none; border-color:#329BFF; }
                 .btn-primary { display:block; text-align:center; text-decoration:none; width:100%; box-sizing:border-box; padding:14px; border:none; border-radius:12px; background:#F0F3FA; color:#080C13; font-size:16px; font-weight:700; cursor:pointer; }
@@ -312,6 +409,7 @@ internal class TvLanSetupServer(
                   <div class="sub">Nur die Felder ausfüllen, die du ändern möchtest. Übertragung bleibt im lokalen WLAN.</div>
                 </div>
                 $resultBanner
+                $appHandoffCard
                 <form method="post" action="${esc(actionPath)}" class="wrap" style="padding:0">
                   <div class="card">
                     <label for="tmdb">TMDB API-Token</label>
@@ -325,12 +423,20 @@ internal class TvLanSetupServer(
                     <input id="trakt_secret" name="trakt_secret" type="password" autocomplete="off" placeholder="Trakt Client-Secret" />
                   </div>
                   <div class="card">
+                    <label for="serienstream_email">Anbieter-Logins (geschützte Links)</label>
+                    <div class="hint">Serienstream: ${esc(serienstreamStatus)} · AniWorld: ${esc(aniworldStatus)}</div>
+                    <input id="serienstream_email" name="serienstream_email" type="email" autocomplete="off" placeholder="Serienstream E-Mail" />
+                    <input id="serienstream_password" name="serienstream_password" type="password" autocomplete="off" placeholder="Serienstream Passwort" />
+                    <input id="aniworld_email" name="aniworld_email" type="email" autocomplete="off" placeholder="AniWorld E-Mail" />
+                    <input id="aniworld_password" name="aniworld_password" type="password" autocomplete="off" placeholder="AniWorld Passwort" />
+                  </div>
+                  <div class="card">
                     <label for="github">GitHub-Lesetoken (Private Updates)</label>
                     <div class="hint">Status: ${esc(ghStatus)} · Fine-grained PAT (github_pat_…)</div>
                     <input id="github" name="github" type="password" autocomplete="off" placeholder="github_pat_…" />
                   </div>
                   <div class="card">
-                    <label for="branch">Update-Kanal &amp; DNS</label>
+                    <label for="branch">Update-Kanal, DNS &amp; Wiedergabe</label>
                     <select id="branch" name="branch">
                       <option value="main" ${if (curBranch == "main") "selected" else ""}>Branch: main (Stabil)</option>
                       <option value="dev" ${if (curBranch == "dev") "selected" else ""}>Branch: dev (Vorschau)</option>
@@ -340,6 +446,18 @@ internal class TvLanSetupServer(
                       <option value="QUAD9" ${if (curDns == "QUAD9") "selected" else ""}>DNS: Quad9 DoH (9.9.9.9)</option>
                       <option value="GOOGLE" ${if (curDns == "GOOGLE") "selected" else ""}>DNS: Google DoH (8.8.8.8)</option>
                       <option value="SYSTEM" ${if (curDns == "SYSTEM") "selected" else ""}>DNS: System-DNS</option>
+                    </select>
+                    <select id="source_mode" name="source_mode">
+                      <option value="AUTO_PLAY" ${if (curSourceMode == "AUTO_PLAY") "selected" else ""}>Quellenwahl: Direkt starten</option>
+                      <option value="ALWAYS_ASK" ${if (curSourceMode == "ALWAYS_ASK") "selected" else ""}>Quellenwahl: Immer fragen</option>
+                    </select>
+                    <select id="autoplay" name="autoplay">
+                      <option value="1" ${if (curAutoPlay) "selected" else ""}>Autoplay nächste Folge: Ein</option>
+                      <option value="0" ${if (!curAutoPlay) "selected" else ""}>Autoplay nächste Folge: Aus</option>
+                    </select>
+                    <select id="nightmode" name="nightmode">
+                      <option value="0" ${if (!curNightMode) "selected" else ""}>Nachtmodus: Aus</option>
+                      <option value="1" ${if (curNightMode) "selected" else ""}>Nachtmodus: Ein</option>
                     </select>
                   </div>
                   <button class="btn-primary" type="submit">An Kairos TV senden</button>
@@ -380,8 +498,13 @@ internal fun TvQrSetupDialog(
                     "tmdbStatus" to if (snap.hasCustomTmdbToken) "Eingerichtet" else "Fehlt",
                     "traktStatus" to if (sync.traktConnected.value) "Verbunden" else "Nicht verbunden",
                     "ghStatus" to if (context.hasGitHubUpdateToken()) "Hinterlegt" else "Fehlt",
+                    "serienstreamStatus" to (snap.providerAccountEmails["serienstream"] ?: "Nicht hinterlegt"),
+                    "aniworldStatus" to (snap.providerAccountEmails["aniworld"] ?: "Nicht hinterlegt"),
                     "branch" to snap.updateBranch,
-                    "dns" to snap.dnsMode.name
+                    "dns" to snap.dnsMode.name,
+                    "sourceMode" to snap.sourceSelectionMode.name,
+                    "autoPlayNext" to snap.autoPlayNext.toString(),
+                    "nightMode" to snap.nightMode.toString()
                 )
             },
             onSubmit = { sub ->
@@ -390,10 +513,11 @@ internal fun TvQrSetupDialog(
                 var traktUrl: String? = null
                 var traktCode: String? = null
 
-                if (sub.tmdbToken.isNotBlank()) {
-                    val valid = runCatching { tmdb.validateToken(sub.tmdbToken) }.getOrDefault(false)
+                val tmdbToken = sub.tmdbToken.orEmpty().trim()
+                if (tmdbToken.isNotBlank()) {
+                    val valid = runCatching { tmdb.validateToken(tmdbToken) }.getOrDefault(false)
                     if (valid) {
-                        prefs.saveTmdbToken(sub.tmdbToken)
+                        prefs.saveTmdbToken(tmdbToken)
                         tmdb.clearCache()
                         scope.launch { onCatalogUpdated() }
                         messages.add("✓ TMDB-Token geprüft und verschlüsselt gespeichert.")
@@ -403,9 +527,10 @@ internal fun TvQrSetupDialog(
                     }
                 }
 
-                if (sub.githubToken.isNotBlank()) {
-                    if (sub.githubToken.startsWith("github_pat_") && !sub.githubToken.any(Char::isWhitespace)) {
-                        runCatching { UpdateToken(context).save(sub.githubToken) }
+                val githubToken = sub.githubToken.orEmpty().trim()
+                if (githubToken.isNotBlank()) {
+                    if (githubToken.startsWith("github_pat_") && !githubToken.any(Char::isWhitespace)) {
+                        runCatching { UpdateToken(context).save(githubToken) }
                             .onSuccess {
                                 scope.launch { onTokensChanged() }
                                 messages.add("✓ GitHub-Lesetoken verschlüsselt gespeichert.")
@@ -420,47 +545,124 @@ internal fun TvQrSetupDialog(
                     }
                 }
 
-                if (sub.updateBranch.isNotBlank() && sub.updateBranch != prefs.state.value.updateBranch) {
-                    prefs.setUpdateBranch(sub.updateBranch)
-                    messages.add("✓ Update-Branch auf „${sub.updateBranch}“ gesetzt.")
-                }
-
-                runCatching { KairosDnsMode.valueOf(sub.dnsMode) }.getOrNull()?.let { dns ->
-                    if (dns != prefs.state.value.dnsMode) {
-                        prefs.setDnsMode(dns)
-                        messages.add("✓ DNS umgestellt auf ${dns.label}.")
+                // Direkte Trakt-OAuth-Übernahme aus Kairos Mobile (ohne erneuten Gerätecode)
+                val importedTrakt = sub.traktCredentials
+                if (importedTrakt != null && importedTrakt.clientId.isNotBlank() && importedTrakt.accessToken.isNotBlank()) {
+                    runCatching { sync.importTraktCredentials(importedTrakt) }
+                        .onSuccess {
+                            scope.launch {
+                                onTokensChanged()
+                                runCatching { sync.refreshTrakt() }
+                            }
+                            messages.add("✓ Trakt-Konto direkt aus Kairos Mobile übernommen.")
+                        }
+                        .onFailure { err ->
+                            allOk = false
+                            messages.add("✗ Trakt-Übernahme fehlgeschlagen: ${err.message ?: "Unbekannt"}")
+                        }
+                } else {
+                    val traktClientId = sub.traktClientId.orEmpty().trim()
+                    if (traktClientId.isNotBlank()) {
+                        try {
+                            val code = sync.beginTrakt(traktClientId, sub.traktClientSecret.orEmpty().trim())
+                            traktUrl = code.verificationUrl
+                            traktCode = code.userCode
+                            traktPendingCode = code.userCode
+                            messages.add("→ Trakt-Code ${code.userCode} erzeugt. Bitte jetzt am Handy bestätigen!")
+                            scope.launch {
+                                try {
+                                    sync.connectTrakt(traktClientId, code)
+                                    sync.refreshTrakt()
+                                    traktPendingCode = null
+                                    statusLines = listOf("✓ Trakt erfolgreich verbunden und synchronisiert!") + statusLines.take(4)
+                                    onTokensChanged()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    traktPendingCode = null
+                                    statusLines = listOf("✗ Trakt-Bestätigung fehlgeschlagen: ${e.message ?: "Unbekannt"}") + statusLines.take(4)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            allOk = false
+                            messages.add("✗ Trakt-Start fehlgeschlagen: ${e.message ?: "Client-ID/Secret prüfen"}")
+                        }
                     }
                 }
 
-                if (sub.traktClientId.isNotBlank()) {
-                    try {
-                        val code = sync.beginTrakt(sub.traktClientId, sub.traktClientSecret)
-                        traktUrl = code.verificationUrl
-                        traktCode = code.userCode
-                        traktPendingCode = code.userCode
-                        messages.add("→ Trakt-Code ${code.userCode} erzeugt. Bitte jetzt am Handy bestätigen!")
-                        scope.launch {
-                            try {
-                                sync.connectTrakt(sub.traktClientId, code)
-                                sync.refreshTrakt()
-                                traktPendingCode = null
-                                statusLines = listOf("✓ Trakt erfolgreich verbunden und synchronisiert!") + statusLines.take(4)
-                                onTokensChanged()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                traktPendingCode = null
-                                statusLines = listOf("✗ Trakt-Bestätigung fehlgeschlagen: ${e.message ?: "Unbekannt"}") + statusLines.take(4)
-                            }
+                // Anbieter-Logins (z. B. Serienstream, AniWorld)
+                sub.providerAccounts.forEach { acc ->
+                    val email = acc.email.trim()
+                    val password = acc.password.trim()
+                    if (acc.providerId.isNotBlank() && email.isNotBlank() && password.isNotBlank()) {
+                        prefs.saveProviderAccount(acc.providerId, email, password)
+                        val label = acc.providerId.replaceFirstChar { it.uppercase() }
+                        val verified = runCatching {
+                            KairosProviderAccounts.verifyLogin(acc.providerId, ProviderCredentials(email, password))
+                        }.getOrNull()
+                        if (verified?.isSuccess == true) {
+                            messages.add("✓ $label-Login geprüft und verschlüsselt gespeichert.")
+                        } else {
+                            messages.add("✓ $label-Zugangsdaten verschlüsselt gespeichert.")
                         }
-                    } catch (e: Exception) {
-                        allOk = false
-                        messages.add("✗ Trakt-Start fehlgeschlagen: ${e.message ?: "Client-ID/Secret prüfen"}")
+                    }
+                }
+
+                val branch = sub.updateBranch.orEmpty().trim()
+                if (branch.isNotBlank() && branch != prefs.state.value.updateBranch) {
+                    prefs.setUpdateBranch(branch)
+                    messages.add("✓ Update-Branch auf „$branch“ gesetzt.")
+                }
+
+                sub.dnsMode?.let { rawDns ->
+                    runCatching { KairosDnsMode.valueOf(rawDns) }.getOrNull()?.let { dns ->
+                        if (dns != prefs.state.value.dnsMode) {
+                            prefs.setDnsMode(dns)
+                            messages.add("✓ DNS umgestellt auf ${dns.label}.")
+                        }
+                    }
+                }
+
+                sub.sourceSelectionMode?.let { rawMode ->
+                    runCatching { SourceSelectionMode.valueOf(rawMode) }.getOrNull()?.let { mode ->
+                        if (mode != prefs.state.value.sourceSelectionMode) {
+                            prefs.setSourceSelectionMode(mode)
+                            messages.add("✓ Quellenauswahl aktualisiert.")
+                        }
+                    }
+                }
+
+                sub.autoPlayNext?.let { autoPlay ->
+                    if (autoPlay != prefs.state.value.autoPlayNext) {
+                        prefs.setAutoPlayNext(autoPlay)
+                        messages.add("✓ Autoplay nächste Folge: ${if (autoPlay) "Ein" else "Aus"}.")
+                    }
+                }
+
+                sub.nightMode?.let { night ->
+                    if (night != prefs.state.value.nightMode) {
+                        prefs.setNightMode(night)
+                        messages.add("✓ Nachtmodus: ${if (night) "Ein" else "Aus"}.")
+                    }
+                }
+
+                sub.playbackSpeed?.let { speed ->
+                    if (kotlin.math.abs(speed - prefs.state.value.playbackSpeed) >= 0.01f) {
+                        prefs.setPlaybackSpeed(speed)
+                        messages.add("✓ Standard-Tempo auf ${"%.2f".format(speed).trimEnd('0').trimEnd('.')}× gesetzt.")
+                    }
+                }
+
+                sub.disabledProviderIds?.let { disabled ->
+                    val target = disabled.toSet()
+                    if (target != prefs.state.value.disabledProviderIds) {
+                        prefs.setDisabledProviders(target)
+                        messages.add("✓ Aktive xStream-Anbieter übernommen.")
                     }
                 }
 
                 if (messages.isEmpty()) {
-                    messages.add("Keine neuen Eingaben empfangen.")
+                    messages.add("Keine neuen Änderungen empfangen.")
                 }
                 statusLines = messages
                 LanSetupResult(allOk, messages, traktUrl, traktCode)
@@ -540,9 +742,9 @@ internal fun TvQrSetupDialog(
                 ) {
                     TvLabel("Mit Smartphone einrichten", 28, weight = FontWeight.Bold)
                     TvLabel(
-                        "1. Scanne den QR-Code mit der Kamera deines Smartphones (im selben WLAN).\n" +
-                            "2. Füge TMDB-Token, Trakt Client-ID/Secret oder GitHub-Token bequem am Handy ein.\n" +
-                            "3. Tippe auf „An Kairos TV senden“ – die Daten landen direkt verschlüsselt auf diesem TV.",
+                        "1. Scanne den QR-Code mit dem Smartphone (im selben WLAN).\n" +
+                            "2. Ist Kairos auf dem Handy installiert, liest die App Tokens, Trakt, Anbieter-Logins & Einstellungen automatisch aus.\n" +
+                            "3. Ohne Kairos-App öffnet sich das Web-Formular zur manuellen Eingabe.",
                         size = 14,
                         color = tvMuted,
                         lines = 5

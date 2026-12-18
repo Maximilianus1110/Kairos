@@ -50,12 +50,25 @@ data class ResolvedStream(
     val headers: Map<String, String> = emptyMap()
 )
 
+enum class StreamGateReason {
+    LOGIN_REQUIRED,
+    CAPTCHA_REQUIRED
+}
+
+data class StreamResolutionResult(
+    val streams: List<ResolvedStream>,
+    val blockedBy: StreamGateReason? = null,
+    val blockedHosters: List<String> = emptyList()
+)
+
 interface StreamProvider {
     val id: String
     val name: String
     val categories: Set<Category>
         get() = emptySet()
     val hasSeries: Boolean
+        get() = false
+    val supportsAccountLogin: Boolean
         get() = false
 
     suspend fun catalog(category: Category): List<Movie> = emptyList()
@@ -67,12 +80,15 @@ interface StreamProvider {
     suspend fun resolve(id: MediaId): String?
     suspend fun streams(id: MediaId): List<ResolvedStream> =
         resolve(id)?.let { listOf(ResolvedStream(it, name)) }.orEmpty()
+    suspend fun resolveStreams(id: MediaId): StreamResolutionResult =
+        StreamResolutionResult(streams(id))
 }
 
 data class ProviderDescriptor(
     val id: String,
     val name: String,
-    val hasSeries: Boolean
+    val hasSeries: Boolean,
+    val supportsAccountLogin: Boolean = false
 )
 
 class StreamService(private val providers: List<StreamProvider>) {
@@ -80,9 +96,9 @@ class StreamService(private val providers: List<StreamProvider>) {
         require(providers.map { it.id }.distinct().size == providers.size)
     }
 
-    /** Liefert alle eingebundenen Anbieter samt Serien-Unterstützung. */
+    /** Liefert alle eingebundenen Anbieter samt Serien- und Login-Unterstützung. */
     fun providerDescriptors(): List<ProviderDescriptor> =
-        providers.map { ProviderDescriptor(it.id, it.name, it.hasSeries) }
+        providers.map { ProviderDescriptor(it.id, it.name, it.hasSeries, it.supportsAccountLogin) }
 
     /** Erzeugt eine gefilterte Service-Instanz für die aktivierten Anbieter-IDs. */
     fun filtered(enabledIds: Set<String>): StreamService =

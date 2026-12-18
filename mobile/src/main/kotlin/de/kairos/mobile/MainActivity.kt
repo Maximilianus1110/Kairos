@@ -1,6 +1,7 @@
 package de.kairos.mobile
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -15,15 +16,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import de.kairos.mobile.ui.navigation.KairosAppNavHost
 import de.kairos.mobile.ui.theme.KairosTheme
+import de.kairos.shared.model.TvSetupLink
 
 /**
- * Einstiegspunkt für Kairos Android Mobile mit Edge-to-Edge und Picture-in-Picture (PiP).
+ * Einstiegspunkt für Kairos Android Mobile mit Edge-to-Edge, Picture-in-Picture (PiP)
+ * und Deep-Link-Unterstützung für die lokale WLAN-Übertragung an Kairos TV.
  */
 class MainActivity : ComponentActivity() {
 
     private lateinit var container: KairosAppContainer
     private var inPipMode by mutableStateOf(false)
     private var playerCurrentlyPlaying by mutableStateOf(false)
+    private var pendingTvSetupUrl by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -32,12 +36,15 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         container = KairosAppContainer(applicationContext)
+        handleIncomingIntent(intent)
 
         setContent {
             KairosTheme {
                 KairosAppNavHost(
                     container = container,
                     inPipMode = inPipMode,
+                    pendingTvSetupUrl = pendingTvSetupUrl,
+                    onDismissTvSetup = { pendingTvSetupUrl = null },
                     onEnterPip = ::triggerPipMode,
                     onPlayerPlayingChanged = { playing ->
                         playerCurrentlyPlaying = playing
@@ -45,6 +52,19 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val url = TvSetupLink.extractTvSetupUrl(intent?.dataString)
+        if (url != null) {
+            pendingTvSetupUrl = url
         }
     }
 

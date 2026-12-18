@@ -464,6 +464,81 @@ internal fun MainActivity.TvPreferences(
                                 }
                             }
                         }
+
+                        val loginProviders = providers.filter { it.supportsAccountLogin }
+                        if (loginProviders.isNotEmpty()) {
+                            item("acc_provider_logins") {
+                                SettingsCard(
+                                    "ANBIETER-LOGINS",
+                                    "Hinterlege Zugangsdaten für Anbieter, die geschützte Links oder einen Account-Login erfordern (verschlüsselt gespeichert)."
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        loginProviders.forEach { provider ->
+                                            val savedEmail = settings.providerAccountEmails[provider.id]
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(tvBackground.copy(alpha = 0.55f))
+                                                    .border(1.dp, tvBorder, RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(
+                                                    Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    TvLabel(provider.name, 15, weight = FontWeight.Bold)
+                                                    TvLabel(
+                                                        savedEmail ?: "Kein Konto hinterlegt",
+                                                        12,
+                                                        color = if (savedEmail != null) tvSuccess else tvSubtle
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    TvButton(
+                                                        text = if (savedEmail != null) "Ändern" else "Anmelden",
+                                                        selected = savedEmail != null,
+                                                        symbol = TvSymbol.USER
+                                                    ) {
+                                                        promptForProviderAccount(
+                                                            providerName = provider.name,
+                                                            initialEmail = savedEmail.orEmpty()
+                                                        ) { email, password ->
+                                                            if (email.isBlank() || password.isBlank()) {
+                                                                notice = "Bitte E-Mail und Passwort für ${provider.name} eingeben."
+                                                                return@promptForProviderAccount
+                                                            }
+                                                            scope.launch {
+                                                                notice = "${provider.name}-Login wird geprüft …"
+                                                                prefs.saveProviderAccount(provider.id, email, password)
+                                                                val res = KairosProviderAccounts.verifyLogin(
+                                                                    provider.id,
+                                                                    ProviderCredentials(email, password)
+                                                                )
+                                                                notice = res.fold(
+                                                                    onSuccess = { "${provider.name}-Login geprüft und verschlüsselt gespeichert." },
+                                                                    onFailure = { err ->
+                                                                        "${provider.name}-Zugangsdaten gespeichert (${err.message ?: "Prüfung fehlgeschlagen"})."
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    if (savedEmail != null) {
+                                                        TvButton("Entfernen", symbol = TvSymbol.CLOSE) {
+                                                            prefs.clearProviderAccount(provider.id)
+                                                            notice = "${provider.name}-Zugangsdaten entfernt."
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     SettingsTab.PROVIDERS -> {
@@ -944,6 +1019,52 @@ private fun Context.promptForTraktCredentials(onSave: (clientId: String, clientS
             idInput.text.clear()
             secretInput.text.clear()
             onSave(id, secret)
+        }
+        .show()
+}
+
+private fun Context.promptForProviderAccount(
+    providerName: String,
+    initialEmail: String = "",
+    onSave: (email: String, password: String) -> Unit
+) {
+    val padding = (20 * resources.displayMetrics.density).toInt()
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(padding, padding / 2, padding, 0)
+    }
+    val emailLabel = TextView(this).apply { text = "E-Mail-Adresse" }
+    val emailInput = EditText(this).apply {
+        isSingleLine = true
+        setText(initialEmail)
+        hint = "name@beispiel.de"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+    }
+    val passLabel = TextView(this).apply {
+        text = "Passwort"
+        setPadding(0, padding / 2, 0, 0)
+    }
+    val passInput = EditText(this).apply {
+        isSingleLine = true
+        hint = "Passwort eingeben"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+    container.addView(emailLabel)
+    container.addView(emailInput)
+    container.addView(passLabel)
+    container.addView(passInput)
+
+    AlertDialog.Builder(this)
+        .setTitle("$providerName – Account-Login")
+        .setMessage("Zugangsdaten werden verschlüsselt auf diesem Gerät gespeichert.")
+        .setView(container)
+        .setNegativeButton("Abbrechen", null)
+        .setPositiveButton("Speichern") { _, _ ->
+            val email = emailInput.text.toString().trim()
+            val password = passInput.text.toString().trim()
+            emailInput.text.clear()
+            passInput.text.clear()
+            onSave(email, password)
         }
         .show()
 }

@@ -1,11 +1,14 @@
 package de.kairos.shared.stream
 
+import de.kairos.shared.model.FallbackStreamGate
 import de.kairos.shared.model.ProviderCheckOutcome
 import de.kairos.shared.model.ProviderCheckResult
 import de.kairos.shared.model.ResolvedMediaSource
 import de.kairos.shared.model.SourceResolutionUpdate
 import de.kairos.tv.ProviderDescriptor
+import de.kairos.tv.StreamGateReason
 import de.kairos.tv.StreamProvider
+import de.kairos.tv.StreamResolutionResult
 import de.kairos.tv.localProviders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +34,7 @@ class KairosStreamResolver(
     private val providers: List<StreamProvider> = localProviders()
 ) {
     fun availableProviders(): List<ProviderDescriptor> =
-        providers.map { ProviderDescriptor(it.id, it.name, it.hasSeries) }
+        providers.map { ProviderDescriptor(it.id, it.name, it.hasSeries, it.supportsAccountLogin) }
 
     /**
      * Sucht einen Film parallel bei allen aktivierten xStream-Anbietern (DE- + Originaltitel parallel)
@@ -59,15 +62,18 @@ class KairosStreamResolver(
         var checked = 0
 
         suspend fun emitSnapshot(done: Boolean = false) {
+            val ranked = StreamMatcher.rankSources(collected)
             val failed = results.filter { it.outcome == ProviderCheckOutcome.UNREACHABLE }.map { it.providerName }
+            val fallbackGate = if (done && ranked.isEmpty()) buildFallbackGate(results) else null
             send(
                 SourceResolutionUpdate(
-                    sources = StreamMatcher.rankSources(collected),
+                    sources = ranked,
                     isLoading = !done && checked < activeProviders.size,
                     checkedProviders = checked,
                     totalProviders = activeProviders.size,
                     failedProviders = failed,
-                    providerResults = results.sortedBy { it.outcome.ordinal }
+                    providerResults = results.sortedBy { it.outcome.ordinal },
+                    fallbackGate = fallbackGate
                 )
             )
         }
@@ -130,15 +136,18 @@ class KairosStreamResolver(
         var checked = 0
 
         suspend fun emitSnapshot(done: Boolean = false) {
+            val ranked = StreamMatcher.rankSources(collected)
             val failed = results.filter { it.outcome == ProviderCheckOutcome.UNREACHABLE }.map { it.providerName }
+            val fallbackGate = if (done && ranked.isEmpty()) buildFallbackGate(results) else null
             send(
                 SourceResolutionUpdate(
-                    sources = StreamMatcher.rankSources(collected),
+                    sources = ranked,
                     isLoading = !done && checked < activeProviders.size,
                     checkedProviders = checked,
                     totalProviders = activeProviders.size,
                     failedProviders = failed,
-                    providerResults = results.sortedBy { it.outcome.ordinal }
+                    providerResults = results.sortedBy { it.outcome.ordinal },
+                    fallbackGate = fallbackGate
                 )
             )
         }
@@ -226,17 +235,25 @@ class KairosStreamResolver(
         }
 
         var totalStreams = 0
+        var detectedGate: StreamGateReason? = null
+        val blockedHosters = mutableSetOf<String>()
         supervisorScope {
             matched.map { movie ->
                 launch {
-                    val resolved = try {
-                        withTimeout(RESOLVE_TIMEOUT_MS) { provider.streams(movie.id) }
+                    val resolution = try {
+                        withTimeout(RESOLVE_TIMEOUT_MS) { provider.resolveStreams(movie.id) }
                     } catch (e: CancellationException) {
-                        if (e is TimeoutCancellationException) emptyList() else throw e
+                        if (e is TimeoutCancellationException) StreamResolutionResult(emptyList()) else throw e
                     } catch (_: Exception) {
-                        emptyList()
+                        StreamResolutionResult(emptyList())
                     }
-                    val mapped = resolved.mapIndexed { idx, stream ->
+                    if (resolution.streams.isEmpty() && resolution.blockedBy != null) {
+                        if (detectedGate == null || resolution.blockedBy == StreamGateReason.LOGIN_REQUIRED) {
+                            detectedGate = resolution.blockedBy
+                        }
+                        blockedHosters.addAll(resolution.blockedHosters)
+                    }
+                    val mapped = resolution.streams.mapIndexed { idx, stream ->
                         ResolvedMediaSource(
                             id = "${provider.id}:${movie.id.value}:$idx",
                             providerId = provider.id,
@@ -257,19 +274,36 @@ class KairosStreamResolver(
             }.forEach { it.join() }
         }
 
-        return if (totalStreams > 0) {
-            ProviderCheckResult(
+        return when {
+            totalStreams > 0 -> ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.FOUND,
-                streamCount = totalStreams
+                streamCount = totalStreams,
+                supportsAccountLogin = provider.supportsAccountLogin
             )
-        } else {
-            ProviderCheckResult(
+            detectedGate == StreamGateReason.LOGIN_REQUIRED -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.LOGIN_REQUIRED,
+                detail = "Login erforderlich",
+                blockedHosters = blockedHosters.toList(),
+                supportsAccountLogin = provider.supportsAccountLogin
+            )
+            detectedGate == StreamGateReason.CAPTCHA_REQUIRED -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.CAPTCHA_REQUIRED,
+                detail = "CAPTCHA / Bot-Schutz erforderlich",
+                blockedHosters = blockedHosters.toList(),
+                supportsAccountLogin = provider.supportsAccountLogin
+            )
+            else -> ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.MATCH_NO_STREAMS,
-                detail = "${matched.size} Treffer, Hoster nicht auflösbar"
+                detail = "${matched.size} Treffer, Hoster nicht auflösbar",
+                supportsAccountLogin = provider.supportsAccountLogin
             )
         }
     }
@@ -313,7 +347,8 @@ class KairosStreamResolver(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.UNREACHABLE,
-                detail = classifyError(lastError!!)
+                detail = classifyError(lastError!!),
+                supportsAccountLogin = provider.supportsAccountLogin
             )
         }
 
@@ -324,12 +359,15 @@ class KairosStreamResolver(
             return ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
-                outcome = ProviderCheckOutcome.NO_MATCH
+                outcome = ProviderCheckOutcome.NO_MATCH,
+                supportsAccountLogin = provider.supportsAccountLogin
             )
         }
 
         var totalStreams = 0
         var matchedEpisodeCount = 0
+        var detectedGate: StreamGateReason? = null
+        val blockedHosters = mutableSetOf<String>()
         supervisorScope {
             matchedSeries.map { series ->
                 launch {
@@ -342,14 +380,20 @@ class KairosStreamResolver(
                     }
                     val target = StreamMatcher.matchEpisode(episodes, seasonNumber, episodeNumber) ?: return@launch
                     matchedEpisodeCount++
-                    val resolved = try {
-                        withTimeout(RESOLVE_TIMEOUT_MS) { provider.streams(target.id) }
+                    val resolution = try {
+                        withTimeout(RESOLVE_TIMEOUT_MS) { provider.resolveStreams(target.id) }
                     } catch (e: CancellationException) {
-                        if (e is TimeoutCancellationException) emptyList() else throw e
+                        if (e is TimeoutCancellationException) StreamResolutionResult(emptyList()) else throw e
                     } catch (_: Exception) {
-                        emptyList()
+                        StreamResolutionResult(emptyList())
                     }
-                    val mapped = resolved.mapIndexed { idx, stream ->
+                    if (resolution.streams.isEmpty() && resolution.blockedBy != null) {
+                        if (detectedGate == null || resolution.blockedBy == StreamGateReason.LOGIN_REQUIRED) {
+                            detectedGate = resolution.blockedBy
+                        }
+                        blockedHosters.addAll(resolution.blockedHosters)
+                    }
+                    val mapped = resolution.streams.mapIndexed { idx, stream ->
                         ResolvedMediaSource(
                             id = "${provider.id}:${target.id.value}:$idx",
                             providerId = provider.id,
@@ -375,21 +419,55 @@ class KairosStreamResolver(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.FOUND,
-                streamCount = totalStreams
+                streamCount = totalStreams,
+                supportsAccountLogin = provider.supportsAccountLogin
+            )
+            detectedGate == StreamGateReason.LOGIN_REQUIRED -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.LOGIN_REQUIRED,
+                detail = "Login erforderlich",
+                blockedHosters = blockedHosters.toList(),
+                supportsAccountLogin = provider.supportsAccountLogin
+            )
+            detectedGate == StreamGateReason.CAPTCHA_REQUIRED -> ProviderCheckResult(
+                providerId = provider.id,
+                providerName = provider.name,
+                outcome = ProviderCheckOutcome.CAPTCHA_REQUIRED,
+                detail = "CAPTCHA / Bot-Schutz erforderlich",
+                blockedHosters = blockedHosters.toList(),
+                supportsAccountLogin = provider.supportsAccountLogin
             )
             matchedEpisodeCount > 0 -> ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.MATCH_NO_STREAMS,
-                detail = "Episode gefunden, Hoster nicht auflösbar"
+                detail = "Episode gefunden, Hoster nicht auflösbar",
+                supportsAccountLogin = provider.supportsAccountLogin
             )
             else -> ProviderCheckResult(
                 providerId = provider.id,
                 providerName = provider.name,
                 outcome = ProviderCheckOutcome.NO_MATCH,
-                detail = "Serie gefunden, S${seasonNumber.toString().padStart(2, '0')}E${episodeNumber.toString().padStart(2, '0')} fehlt"
+                detail = "Serie gefunden, S${seasonNumber.toString().padStart(2, '0')}E${episodeNumber.toString().padStart(2, '0')} fehlt",
+                supportsAccountLogin = provider.supportsAccountLogin
             )
         }
+    }
+
+    private fun buildFallbackGate(results: List<ProviderCheckResult>): FallbackStreamGate? {
+        val loginBlocked = results.filter { it.outcome == ProviderCheckOutcome.LOGIN_REQUIRED }
+        val captchaBlocked = results.filter { it.outcome == ProviderCheckOutcome.CAPTCHA_REQUIRED }
+        val relevant = if (loginBlocked.isNotEmpty()) loginBlocked else captchaBlocked
+        if (relevant.isEmpty()) return null
+        val reason = if (loginBlocked.isNotEmpty()) StreamGateReason.LOGIN_REQUIRED else StreamGateReason.CAPTCHA_REQUIRED
+        return FallbackStreamGate(
+            reason = reason,
+            providerIds = relevant.map { it.providerId }.distinct(),
+            providerNames = relevant.map { it.providerName }.distinct(),
+            hosters = relevant.flatMap { it.blockedHosters }.distinct(),
+            supportsAccountLogin = relevant.any { it.supportsAccountLogin }
+        )
     }
 
     private fun classifyError(error: Throwable): String {

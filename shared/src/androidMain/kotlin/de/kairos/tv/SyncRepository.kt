@@ -99,6 +99,37 @@ class AndroidSyncRepository private constructor(context: Context) {
         api.begin(clientId, clientSecret)
     }
 
+    fun exportTraktCredentials(): de.kairos.shared.model.TraktTransferCredentials? {
+        val current = credentials ?: runCatching(tokens::read).getOrNull() ?: return null
+        if (current.clientId.isBlank() || current.accessToken.isBlank()) return null
+        return de.kairos.shared.model.TraktTransferCredentials(
+            clientId = current.clientId,
+            clientSecret = current.clientSecret,
+            accessToken = current.accessToken,
+            refreshToken = current.refreshToken,
+            expiresAtMs = current.expiresAtMs
+        )
+    }
+
+    suspend fun importTraktCredentials(payload: de.kairos.shared.model.TraktTransferCredentials) = withContext(Dispatchers.IO) {
+        val imported = TraktCredentials(
+            clientId = payload.clientId.trim(),
+            clientSecret = payload.clientSecret.trim(),
+            accessToken = payload.accessToken.trim(),
+            refreshToken = payload.refreshToken.trim(),
+            expiresAtMs = payload.expiresAtMs
+        )
+        require(imported.clientId.isNotBlank() && imported.accessToken.isNotBlank()) { "Ungültige Trakt-Zugangsdaten" }
+        network.withLock {
+            tokens.write(imported)
+            credentials = imported
+            synchronized(stateLock) {
+                store(snapshot.copy(pending = emptyList(), remoteWatchlist = emptyList()))
+                connectedState.value = true
+            }
+        }
+    }
+
     suspend fun connectTrakt(clientId: String, code: TraktDeviceCode) = withContext(Dispatchers.IO) {
         val new = api.connect(clientId, code)
         network.withLock {
@@ -109,7 +140,6 @@ class AndroidSyncRepository private constructor(context: Context) {
                 connectedState.value = true
             }
         }
-
     }
 
     suspend fun disconnectTrakt() = withContext(Dispatchers.IO) {

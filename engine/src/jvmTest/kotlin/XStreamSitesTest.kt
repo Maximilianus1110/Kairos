@@ -64,5 +64,99 @@ class XStreamSitesTest {
         val episodes = service.episodes(MediaId("serienstream", "/serie/serie"))
         assertEquals(listOf(1 to 8, 2 to 3), episodes.map { it.season to it.number })
         assertEquals("Finale", episodes.first().title)
+        assertTrue(service.providerDescriptors().single().supportsAccountLogin)
+    }
+
+    @Test
+    fun reportsLoginOrCaptchaOnlyWhenNoPlayableHosterExists() = runBlocking {
+        val player = WebPlayer(
+            fetch = { address, _ ->
+                when {
+                    "protected" in address -> SiteResponse(address, "<html><body>Geschützter Link – Bitte einloggen</body></html>")
+                    "captcha" in address -> throw SiteHttpException(403, address, "<div class='cf-turnstile'>Verify you are human</div>")
+                    else -> SiteResponse(address, """<video><source src="https://media.example.invalid/ok.m3u8"></video>""")
+                }
+            }
+        )
+
+        // Wenn ein freier Hoster funktioniert, darf kein Login/CAPTCHA gemeldet werden (nur letzter möglicher Weg).
+        val withWorkingHoster = player.sourcesDetailed(
+            embeds = listOf(
+                Embed("https://serienstream.to/redirect/protected", "VOE", "https://serienstream.to/"),
+                Embed("https://serienstream.to/redirect/working", "Vidoza", "https://serienstream.to/")
+            ),
+            supportsAccountLogin = true
+        )
+        assertEquals(1, withWorkingHoster.streams.size)
+        assertEquals(null, withWorkingHoster.blockedBy)
+
+        // Wenn KEIN freier Hoster funktioniert, wird Login klar gemeldet.
+        val onlyLogin = player.sourcesDetailed(
+            embeds = listOf(
+                Embed("https://serienstream.to/redirect/protected", "VOE", "https://serienstream.to/")
+            ),
+            supportsAccountLogin = true
+        )
+        assertTrue(onlyLogin.streams.isEmpty())
+        assertEquals(StreamGateReason.LOGIN_REQUIRED, onlyLogin.blockedBy)
+        assertEquals(listOf("VOE"), onlyLogin.blockedHosters)
+
+        // Bei reinem CAPTCHA/Bot-Schutz wird CAPTCHA_REQUIRED gemeldet.
+        val onlyCaptcha = player.sourcesDetailed(
+            embeds = listOf(
+                Embed("https://hoster.example.invalid/captcha", "Streamtape", "https://serienstream.to/")
+            ),
+            supportsAccountLogin = false
+        )
+        assertTrue(onlyCaptcha.streams.isEmpty())
+        assertEquals(StreamGateReason.CAPTCHA_REQUIRED, onlyCaptcha.blockedBy)
+        assertEquals(listOf("Streamtape"), onlyCaptcha.blockedHosters)
+    }
+
+    @Test
+    fun serienstreamParsesDataLinkTargetAndReportsLoginFallback() = runBlocking {
+        val parser: SiteFetch = { address, _ ->
+            if (address.endsWith("/episode-1")) {
+                SiteResponse(
+                    address,
+                    """
+                    <ul>
+                      <li data-link-target="/redirect/12345" data-lang-key="1">
+                        <h4>VOE</h4>
+                      </li>
+                    </ul>
+                    """
+                )
+            } else {
+                SiteResponse("https://serienstream.to/login", "<html><body>Geschützter Link</body></html>")
+            }
+        }
+        val provider = xStreamSites(parser, WebPlayer(parser)).first { it.id == "serienstream" }
+        val result = provider.resolveStreams(MediaId("serienstream", "/serie/test/staffel-1/episode-1"))
+        assertTrue(result.streams.isEmpty())
+        assertEquals(StreamGateReason.LOGIN_REQUIRED, result.blockedBy)
+        assertEquals(listOf("VOE"), result.blockedHosters)
+    }
+
+    @Test
+    fun providerAccountSessionCachesLoginAndResetsOnCredentialChange() = runBlocking {
+        KairosProviderAccounts.clearAll()
+        var loginCalls = 0
+        val spec = ProviderLoginSpec("https://serienstream.to/login")
+        val fakePost: suspend (String, String, String, java.net.CookieManager) -> SiteResponse = { _, _, _, _ ->
+            loginCalls++
+            SiteResponse("https://serienstream.to/", "<html><a href='/logout'>Abmelden</a></html>")
+        }
+
+        KairosProviderAccounts.setCredentials("serienstream", ProviderCredentials("a@example.com", "pw1"))
+        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost))
+        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost))
+        assertEquals(1, loginCalls)
+
+        // Neue Zugangsdaten erzwingen frischen Login.
+        KairosProviderAccounts.setCredentials("serienstream", ProviderCredentials("b@example.com", "pw2"))
+        assertTrue(KairosProviderAccounts.ensureLoggedIn("serienstream", spec, fakePost))
+        assertEquals(2, loginCalls)
+        KairosProviderAccounts.clearAll()
     }
 }

@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import de.kairos.mobile.KairosAppContainer
 import de.kairos.shared.model.SourceSelectionMode
 import de.kairos.shared.storage.KairosSettingsSnapshot
+import de.kairos.tv.KairosProviderAccounts
+import de.kairos.tv.ProviderCredentials
 import de.kairos.tv.ProviderDescriptor
 import de.kairos.tv.TraktDeviceCode
 import kotlinx.coroutines.CancellationException
@@ -24,6 +26,8 @@ data class ProfileUiState(
     val traktMessage: String? = null,
     val tmdbValidating: Boolean = false,
     val tmdbMessage: String? = null,
+    val providerAccountBusy: Boolean = false,
+    val providerAccountMessage: String? = null,
     val providers: List<ProviderDescriptor> = emptyList()
 )
 
@@ -59,6 +63,39 @@ class ProfileViewModel(
     fun setDnsMode(mode: de.kairos.tv.KairosDnsMode) = container.preferences.setDnsMode(mode)
     fun setUpdateBranch(branch: String) = container.preferences.setUpdateBranch(branch)
     fun toggleProvider(providerId: String, enabled: Boolean) = container.preferences.toggleProvider(providerId, enabled)
+
+    fun saveProviderAccount(
+        providerId: String,
+        providerName: String,
+        email: String,
+        password: String,
+        onDone: () -> Unit = {}
+    ) {
+        val cleanEmail = email.trim()
+        val cleanPassword = password.trim()
+        if (cleanEmail.isBlank() || cleanPassword.isBlank()) {
+            _uiState.update { it.copy(providerAccountMessage = "Bitte E-Mail und Passwort für $providerName eingeben.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(providerAccountBusy = true, providerAccountMessage = null) }
+            container.preferences.saveProviderAccount(providerId, cleanEmail, cleanPassword)
+            val result = KairosProviderAccounts.verifyLogin(providerId, ProviderCredentials(cleanEmail, cleanPassword))
+            val message = result.fold(
+                onSuccess = { "$providerName-Login geprüft und verschlüsselt gespeichert." },
+                onFailure = { err ->
+                    "$providerName-Zugangsdaten gespeichert (${err.message ?: "Anmeldeprüfung fehlgeschlagen"})."
+                }
+            )
+            _uiState.update { it.copy(providerAccountBusy = false, providerAccountMessage = message) }
+            onDone()
+        }
+    }
+
+    fun clearProviderAccount(providerId: String, providerName: String) {
+        container.preferences.clearProviderAccount(providerId)
+        _uiState.update { it.copy(providerAccountMessage = "$providerName-Zugangsdaten entfernt.") }
+    }
 
     fun saveTmdbToken(rawToken: String, onSuccess: () -> Unit = {}) {
         val trimmed = rawToken.trim()

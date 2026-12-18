@@ -291,7 +291,8 @@ class DetailsViewModel(
                     _uiState.update {
                         it.copy(
                             isQuickResolving = false,
-                            resolutionNotice = "Keine abspielbare Quelle bei den aktiven Anbietern gefunden.",
+                            resolutionNotice = update.fallbackGate?.userMessage()
+                                ?: "Keine abspielbare Quelle bei den aktiven Anbietern gefunden.",
                             sourceSheetTargetTitle = details.title,
                             sourceSheetEpisode = null,
                             sourceUpdate = update
@@ -336,7 +337,8 @@ class DetailsViewModel(
                     _uiState.update {
                         it.copy(
                             isQuickResolving = false,
-                            resolutionNotice = "Keine abspielbare Quelle für diese Episode gefunden.",
+                            resolutionNotice = update.fallbackGate?.userMessage()
+                                ?: "Keine abspielbare Quelle für diese Episode gefunden.",
                             sourceSheetTargetTitle = label,
                             sourceSheetEpisode = episode,
                             sourceUpdate = update

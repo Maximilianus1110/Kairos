@@ -166,11 +166,16 @@ fun SourcePickerSheet(
             ) {
                 if (!update.isLoading && update.sources.isEmpty()) {
                     item(key = "empty_notice") {
+                        val gate = update.fallbackGate
+                        val noticeText = gate?.userMessage() ?: stringResource(R.string.sources_empty)
+                        val borderColor = if (gate != null) KairosColors.Warning.copy(alpha = 0.65f) else KairosColors.Border
+                        val iconTint = if (gate != null) KairosColors.Warning else KairosColors.TextMuted
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(KairosShapes.Card)
                                 .background(KairosColors.Surface)
+                                .border(1.dp, borderColor, KairosShapes.Card)
                                 .padding(KairosSpacing.Md),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
@@ -178,13 +183,13 @@ fun SourcePickerSheet(
                             Icon(
                                 imageVector = Icons.Outlined.CloudOff,
                                 contentDescription = null,
-                                tint = KairosColors.TextMuted,
+                                tint = iconTint,
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
-                                text = stringResource(R.string.sources_empty),
+                                text = noticeText,
                                 style = KairosTextStyles.Body,
-                                color = KairosColors.TextSecondary
+                                color = if (gate != null) KairosColors.TextPrimary else KairosColors.TextSecondary
                             )
                         }
                     }
@@ -197,7 +202,7 @@ fun SourcePickerSheet(
                     }
                 }
 
-                // Transparenter Anbieter-Status (zeigt z. B. Treffer, DNS-Sperre, HTTP 403, Hoster-Status)
+                // Transparenter Anbieter-Status (zeigt z. B. Treffer, Login/CAPTCHA, DNS-Sperre, HTTP 403, Hoster-Status)
                 if (update.providerResults.isNotEmpty()) {
                     item(key = "provider_status_header") {
                         Row(
@@ -244,6 +249,10 @@ private fun ProviderStatusRow(result: ProviderCheckResult) {
     val (statusText, statusColor) = when (result.outcome) {
         ProviderCheckOutcome.FOUND ->
             "${result.streamCount} Quellen" to KairosColors.Success
+        ProviderCheckOutcome.LOGIN_REQUIRED ->
+            (result.detail ?: "Login erforderlich") to KairosColors.Warning
+        ProviderCheckOutcome.CAPTCHA_REQUIRED ->
+            (result.detail ?: "CAPTCHA erforderlich") to KairosColors.Warning
         ProviderCheckOutcome.MATCH_NO_STREAMS ->
             (result.detail ?: "Treffer, Hoster nicht auflösbar") to KairosColors.Warning
         ProviderCheckOutcome.NO_MATCH ->

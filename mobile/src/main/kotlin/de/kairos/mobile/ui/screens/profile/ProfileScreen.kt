@@ -80,16 +80,21 @@ fun ProfileScreen(
     viewModel: ProfileViewModel,
     listState: LazyListState,
     onTmdbTokenUpdated: () -> Unit,
+    onOpenTvTransfer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showTmdbDialog by remember { mutableStateOf(false) }
     var showTraktDialog by remember { mutableStateOf(false) }
+    var editingAccountProvider by remember { mutableStateOf<de.kairos.tv.ProviderDescriptor?>(null) }
+    var providerEmailInput by remember { mutableStateOf("") }
+    var providerPasswordInput by remember { mutableStateOf("") }
     var tmdbInput by remember { mutableStateOf("") }
     var traktClientIdInput by remember { mutableStateOf("") }
     var traktClientSecretInput by remember { mutableStateOf("") }
 
+    val loginProviders = state.providers.filter { it.supportsAccountLogin }
     val enabledCount = state.providers.count { it.id !in state.settings.disabledProviderIds }
 
     LazyColumn(
@@ -415,6 +420,119 @@ fun ProfileScreen(
                         modifier = Modifier.padding(start = KairosSpacing.Md, end = KairosSpacing.Md, bottom = KairosSpacing.Sm)
                     )
                 }
+
+                GroupDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenTvTransfer)
+                        .padding(KairosSpacing.Md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Sync,
+                            contentDescription = null,
+                            tint = KairosColors.Primary
+                        )
+                        Column {
+                            Text(
+                                text = "An Kairos TV übertragen",
+                                style = KairosTextStyles.CardTitle,
+                                color = KairosColors.TextPrimary
+                            )
+                            Text(
+                                text = "Tokens, Trakt, Logins & Einstellungen per WLAN senden",
+                                style = KairosTextStyles.Metadata,
+                                color = KairosColors.TextSecondary
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Senden",
+                        style = KairosTextStyles.Button,
+                        color = KairosColors.Primary
+                    )
+                }
+            }
+        }
+
+        // Gruppe: Anbieter-Logins (für Seiten mit Login-Pflicht / geschützten Links)
+        if (loginProviders.isNotEmpty()) {
+            item(key = "group_provider_accounts") {
+                SettingsGroup(
+                    title = stringResource(R.string.profile_group_provider_accounts),
+                    subtitle = stringResource(R.string.profile_provider_accounts_subtitle)
+                ) {
+                    loginProviders.forEachIndexed { index, provider ->
+                        val savedEmail = state.settings.providerAccountEmails[provider.id]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    providerEmailInput = savedEmail.orEmpty()
+                                    providerPasswordInput = ""
+                                    editingAccountProvider = provider
+                                }
+                                .padding(KairosSpacing.Md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Key,
+                                    contentDescription = null,
+                                    tint = if (savedEmail != null) KairosColors.Success else KairosColors.TextMuted
+                                )
+                                Column {
+                                    Text(
+                                        text = provider.name,
+                                        style = KairosTextStyles.CardTitle,
+                                        color = KairosColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = savedEmail ?: stringResource(R.string.profile_provider_account_missing),
+                                        style = KairosTextStyles.Metadata,
+                                        color = if (savedEmail != null) KairosColors.Success else KairosColors.TextSecondary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(
+                                    if (savedEmail != null) R.string.profile_tmdb_change
+                                    else R.string.profile_provider_account_login
+                                ),
+                                style = KairosTextStyles.Button,
+                                color = KairosColors.Primary
+                            )
+                        }
+                        if (index < loginProviders.lastIndex) {
+                            GroupDivider()
+                        }
+                    }
+                    state.providerAccountMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = KairosTextStyles.Metadata,
+                            color = if ("geprüft" in msg.lowercase()) KairosColors.Success else KairosColors.Warning,
+                            modifier = Modifier.padding(
+                                start = KairosSpacing.Md,
+                                end = KairosSpacing.Md,
+                                bottom = KairosSpacing.Sm
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -684,6 +802,92 @@ fun ProfileScreen(
             dismissButton = {
                 TextButton(onClick = { showTraktDialog = false }) {
                     Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    editingAccountProvider?.let { provider ->
+        val hasSaved = provider.id in state.settings.providerAccountEmails
+        AlertDialog(
+            onDismissRequest = { if (!state.providerAccountBusy) editingAccountProvider = null },
+            containerColor = KairosColors.SurfaceElevated,
+            title = {
+                Text(
+                    text = "${provider.name} – Account-Login",
+                    color = KairosColors.TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)) {
+                    Text(
+                        text = stringResource(R.string.profile_provider_account_dialog_hint),
+                        style = KairosTextStyles.Metadata,
+                        color = KairosColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = providerEmailInput,
+                        onValueChange = { providerEmailInput = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.profile_provider_account_email_hint)) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = KairosColors.Primary,
+                            unfocusedBorderColor = KairosColors.Border,
+                            focusedTextColor = KairosColors.TextPrimary,
+                            unfocusedTextColor = KairosColors.TextPrimary
+                        )
+                    )
+                    OutlinedTextField(
+                        value = providerPasswordInput,
+                        onValueChange = { providerPasswordInput = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(stringResource(R.string.profile_provider_account_password_hint)) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = KairosColors.Primary,
+                            unfocusedBorderColor = KairosColors.Border,
+                            focusedTextColor = KairosColors.TextPrimary,
+                            unfocusedTextColor = KairosColors.TextPrimary
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                KairosPrimaryButton(
+                    text = stringResource(R.string.action_save),
+                    loading = state.providerAccountBusy,
+                    enabled = providerEmailInput.isNotBlank() && providerPasswordInput.isNotBlank(),
+                    onClick = {
+                        viewModel.saveProviderAccount(
+                            providerId = provider.id,
+                            providerName = provider.name,
+                            email = providerEmailInput,
+                            password = providerPasswordInput
+                        ) {
+                            editingAccountProvider = null
+                        }
+                    }
+                )
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)) {
+                    if (hasSaved) {
+                        TextButton(
+                            enabled = !state.providerAccountBusy,
+                            onClick = {
+                                viewModel.clearProviderAccount(provider.id, provider.name)
+                                editingAccountProvider = null
+                            }
+                        ) {
+                            Text(stringResource(R.string.action_clear), color = KairosColors.Error)
+                        }
+                    }
+                    TextButton(
+                        enabled = !state.providerAccountBusy,
+                        onClick = { editingAccountProvider = null }
+                    ) {
+                        Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
+                    }
                 }
             }
         )

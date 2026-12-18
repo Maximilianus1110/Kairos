@@ -43,12 +43,22 @@ internal class PlayerSiteSession {
         requestSite(url, referer, form = body, extraHeaders = headers, cookies = cookies)
 }
 
-private suspend fun requestSite(
+internal class SiteHttpException(
+    val status: Int,
+    val url: String,
+    val body: String
+) : IllegalStateException("HTTP $status")
+
+internal suspend fun requestSite(
     url: String, referer: String?, payload: JsonObject? = null, form: String? = null,
-    extraHeaders: Map<String, String> = emptyMap(), cookies: CookieManager? = null
+    extraHeaders: Map<String, String> = emptyMap(), cookies: CookieManager? = null,
+    allowPostRedirect: Boolean = false
 ): SiteResponse =
     runInterruptible(Dispatchers.IO) {
         var address = webAddress(url, url) ?: error("Invalid site address")
+        var activePayload = payload
+        var activeForm = form
+        var activeExtraHeaders = extraHeaders
         repeat(5) {
             val uri = URI(address)
             // SSRF-Schutz über den aktiven Resolver (DoH oder System-DNS): niemals lokale/private Netze ansprechen.
@@ -65,22 +75,44 @@ private suspend fun requestSite(
             cookies?.get(uri, emptyMap())?.forEach { (key, values) ->
                 values.forEach { reqBuilder.addHeader(key, it) }
             }
-            if (payload != null || form != null) {
-                val mediaType = (if (form == null) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=UTF-8")
+            if (activePayload != null || activeForm != null) {
+                val mediaType = (if (activeForm == null) "application/json; charset=utf-8" else "application/x-www-form-urlencoded; charset=UTF-8")
                     .toMediaType()
                 reqBuilder.header("Origin", "${uri.scheme}://${uri.host}")
-                extraHeaders.forEach { (name, value) -> reqBuilder.header(name, value) }
-                reqBuilder.post((form ?: payload.toString()).toRequestBody(mediaType))
+                activeExtraHeaders.forEach { (name, value) -> reqBuilder.header(name, value) }
+                reqBuilder.post((activeForm ?: activePayload.toString()).toRequestBody(mediaType))
             }
             KairosNetworkConfig.siteClient.newCall(reqBuilder.build()).execute().use { response ->
                 val status = response.code
                 cookies?.put(uri, response.headers.toMultimap())
                 if (status in setOf(301, 302, 303, 307, 308)) {
-                    check(payload == null && form == null) { "Unexpected redirect for player API" }
+                    if (activePayload != null || activeForm != null) {
+                        check(allowPostRedirect) { "Unexpected redirect for player API" }
+                        activePayload = null
+                        activeForm = null
+                        activeExtraHeaders = emptyMap()
+                    }
                     address = webAddress(address, response.header("Location").orEmpty())
                         ?: error("Invalid redirect")
                 } else {
-                    check(status in 200..299) { "HTTP $status" }
+                    if (status !in 200..299) {
+                        val errorBody = if (status in setOf(401, 403, 429, 503)) {
+                            runCatching {
+                                response.body?.byteStream()?.use { input ->
+                                    val output = ByteArrayOutputStream()
+                                    val buffer = ByteArray(8_192)
+                                    while (output.size() < 65_536) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        val toWrite = minOf(count, 65_536 - output.size())
+                                        output.write(buffer, 0, toWrite)
+                                    }
+                                    output.toByteArray().toString(Charsets.UTF_8)
+                                }.orEmpty()
+                            }.getOrDefault("")
+                        } else ""
+                        throw SiteHttpException(status, address, errorBody)
+                    }
                     val type = response.header("Content-Type").orEmpty().substringBefore(';').lowercase()
                     if (type.startsWith("video/") || "mpegurl" in type || "dash+xml" in type) {
                         return@runInterruptible SiteResponse(address, "", type)
@@ -118,68 +150,164 @@ internal fun webAddress(base: String, raw: String): String? {
 
 internal data class Embed(val url: String, val label: String, val referer: String)
 
+internal fun detectStreamGate(
+    url: String,
+    statusCode: Int?,
+    body: String,
+    supportsAccountLogin: Boolean = false
+): StreamGateReason? {
+    val lowerUrl = url.lowercase()
+    val lowerBody = body.lowercase()
+    val path = runCatching { URI(lowerUrl).path.orEmpty() }.getOrDefault("")
+
+    val isLoginPath = path == "/login" || path.endsWith("/login") || path.endsWith("/anmelden") || path.endsWith("/signin")
+    val isProtectedLink = "geschützter link" in lowerBody || "geschuetzter link" in lowerBody ||
+        "gesch&uuml;tzter link" in lowerBody
+    val hasLoginPrompt = statusCode == 401 || isLoginPath || isProtectedLink ||
+        "bitte einloggen" in lowerBody || "bitte anmelden" in lowerBody ||
+        "login erforderlich" in lowerBody || "account erforderlich" in lowerBody ||
+        "nur für registrierte" in lowerBody || "nur fuer registrierte" in lowerBody ||
+        "please log in" in lowerBody || "sign in to continue" in lowerBody
+
+    val hasCaptcha = "g-recaptcha" in lowerBody || "recaptcha/api.js" in lowerBody ||
+        "h-captcha" in lowerBody || "hcaptcha.com" in lowerBody ||
+        "cf-turnstile" in lowerBody || "challenges.cloudflare.com" in lowerBody ||
+        "/cdn-cgi/challenge-platform" in lowerBody || "attention required! | cloudflare" in lowerBody ||
+        "just a moment..." in lowerBody || "ddos-guard" in lowerBody ||
+        "verify you are human" in lowerBody || "sicherheitsprüfung" in lowerBody ||
+        "kein roboter" in lowerBody || "grecaptcha" in lowerBody ||
+        captchaMarkerRegex.containsMatchIn(lowerBody)
+
+    return when {
+        // Bei Serienstream/AniWorld erscheint bei "Geschützter Link" oft ein Login-Hinweis + Gast-CAPTCHA:
+        // Wenn der Anbieter Account-Login unterstützt, ist LOGIN_REQUIRED der klarste Hinweis.
+        hasLoginPrompt && (supportsAccountLogin || !hasCaptcha) -> StreamGateReason.LOGIN_REQUIRED
+        hasCaptcha -> StreamGateReason.CAPTCHA_REQUIRED
+        hasLoginPrompt -> StreamGateReason.LOGIN_REQUIRED
+        else -> null
+    }
+}
+
+private val captchaMarkerRegex = Regex("""(?:class|id|name)\s*=\s*["'][^"']*captcha[^"']*["']|<title>[^<]*captcha[^<]*</title>""")
+
 internal class WebPlayer(
     private val fetch: SiteFetch = ::fetchSite,
     private val post: suspend (String, String, JsonObject) -> SiteResponse = ::postSite
 ) {
-    suspend fun sources(embeds: List<Embed>): List<ResolvedStream> = supervisorScope {
+    private data class EmbedOutcome(
+        val streams: List<ResolvedStream> = emptyList(),
+        val gate: StreamGateReason? = null,
+        val hosterLabel: String? = null
+    )
+
+    suspend fun sources(embeds: List<Embed>): List<ResolvedStream> =
+        sourcesDetailed(embeds).streams
+
+    suspend fun sourcesDetailed(
+        embeds: List<Embed>,
+        supportsAccountLogin: Boolean = false,
+        fetchOverride: SiteFetch? = null
+    ): StreamResolutionResult = supervisorScope {
+        val activeFetch = fetchOverride ?: fetch
         val candidates = embeds.distinctBy(Embed::url).take(10)
-        candidates.chunked(5).flatMap { batch ->
+        val outcomes = candidates.chunked(5).flatMap { batch ->
             batch.map { embed -> async {
                 try {
-                    kotlinx.coroutines.withTimeoutOrNull(8_500L) { resolve(embed, 0) }.orEmpty()
+                    kotlinx.coroutines.withTimeoutOrNull(8_500L) {
+                        resolveOutcome(embed, 0, activeFetch, supportsAccountLogin)
+                    } ?: EmbedOutcome()
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: SiteHttpException) {
+                    val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
+                    EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
                 } catch (_: Exception) {
-                    emptyList()
+                    EmbedOutcome()
                 }
-            } }.awaitAll().flatten()
-        }.distinctBy(ResolvedStream::url)
+            } }.awaitAll()
+        }
+        val resolved = outcomes.flatMap { it.streams }.distinctBy(ResolvedStream::url)
+        // Nur wenn KEIN abspielbarer Stream gefunden wurde, wird ein Login-/CAPTCHA-Hindernis gemeldet.
+        if (resolved.isNotEmpty()) {
+            return@supervisorScope StreamResolutionResult(streams = resolved)
+        }
+        val gated = outcomes.filter { it.gate != null }
+        if (gated.isEmpty()) {
+            return@supervisorScope StreamResolutionResult(streams = emptyList())
+        }
+        val primaryGate = if (gated.any { it.gate == StreamGateReason.LOGIN_REQUIRED }) {
+            StreamGateReason.LOGIN_REQUIRED
+        } else {
+            StreamGateReason.CAPTCHA_REQUIRED
+        }
+        val hosters = gated.mapNotNull { it.hosterLabel?.takeIf(String::isNotBlank) }.distinct()
+        StreamResolutionResult(
+            streams = emptyList(),
+            blockedBy = primaryGate,
+            blockedHosters = hosters
+        )
     }
 
-    private suspend fun resolve(embed: Embed, depth: Int): List<ResolvedStream> {
-        val url = webAddress(embed.referer, embed.url) ?: return emptyList()
-        if (isPlaceholder(url)) return emptyList()
-        if (format(url) != null) return listOf(link(url, embed.label, embed.referer))
+    private suspend fun resolveOutcome(
+        embed: Embed,
+        depth: Int,
+        activeFetch: SiteFetch,
+        supportsAccountLogin: Boolean
+    ): EmbedOutcome {
+        val url = webAddress(embed.referer, embed.url) ?: return EmbedOutcome()
+        if (isPlaceholder(url)) return EmbedOutcome()
+        if (format(url) != null) return EmbedOutcome(listOf(link(url, embed.label, embed.referer)))
         val streamix = streamixStream(url, embed.label)
-        if (streamix != null) return listOf(streamix)
-        val response = fetch(url, embed.referer)
-        if (isPlaceholder(response.url)) return emptyList()
+        if (streamix != null) return EmbedOutcome(listOf(streamix))
+        val response = activeFetch(url, embed.referer)
+        if (isPlaceholder(response.url)) return EmbedOutcome()
         if (response.type.startsWith("video/") || "mpegurl" in response.type || "dash+xml" in response.type) {
             val mime = when {
                 "mpegurl" in response.type -> "application/x-mpegURL"
                 "dash+xml" in response.type -> "application/dash+xml"
                 else -> response.type
             }
-            return listOf(link(response.url, embed.label, embed.referer, mime))
+            return EmbedOutcome(listOf(link(response.url, embed.label, embed.referer, mime)))
         }
         if (response.body.trimStart().startsWith("#EXTM3U")) {
-            return listOf(link(response.url, embed.label, embed.referer, "application/x-mpegURL"))
+            return EmbedOutcome(listOf(link(response.url, embed.label, embed.referer, "application/x-mpegURL")))
         }
 
         val markup = response.document()
         if (depth < 2 && isCatalogEmbed(response.url)) {
-            return catalogEmbeds(response, post = post).take(6).flatMap {
-                try { resolve(it, depth + 1) }
+            val nestedOutcomes = catalogEmbeds(response, post = post).take(6).map {
+                try { resolveOutcome(it, depth + 1, activeFetch, supportsAccountLogin) }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { emptyList() }
+                catch (e: SiteHttpException) {
+                    val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
+                    EmbedOutcome(gate = gate, hosterLabel = it.label.takeIf { gate != null })
+                }
+                catch (_: Exception) { EmbedOutcome() }
             }
+            val streams = nestedOutcomes.flatMap { it.streams }
+            if (streams.isNotEmpty()) return EmbedOutcome(streams)
+            val gate = nestedOutcomes.firstNotNullOfOrNull { it.gate }
+            return EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
         }
         val redirected = streamixStream(response.url, embed.label)
-        if (redirected != null) return listOf(redirected)
+        if (redirected != null) return EmbedOutcome(listOf(redirected))
         val firestream = firestreamStream(response.url, embed.label, markup)
-        if (firestream != null) return listOf(firestream)
+        if (firestream != null) return EmbedOutcome(listOf(firestream))
         val media = markup.select("video[src], video source[src], video[data-src], video source[data-src]")
             .map { it.attr("src").ifBlank { it.attr("data-src") } }
         val script = markup.select("script:not([src])").joinToString("\n") { it.data() }
         val discovered = media + sourceFields(script) + encodedSources(script) +
-            voeSources(response.url, markup) + streamtapeUrl(script).orEmpty()
+            voeSources(response.url, markup, activeFetch) + streamtapeUrl(script).orEmpty()
         val links = discovered.mapNotNull { item ->
             webAddress(response.url, item)?.takeUnless { it == response.url }
         }.filter { !isPlaceholder(it) && (format(it) != null || "/get_video?" in it) }
             .distinct().map { item -> link(item, embed.label, response.url) }
-        if (links.isNotEmpty()) return links
-        if (depth >= 2) return emptyList()
+        if (links.isNotEmpty()) return EmbedOutcome(links)
+
+        val pageGate = detectStreamGate(response.url, 200, response.body, supportsAccountLogin)
+        if (depth >= 2) {
+            return EmbedOutcome(gate = pageGate, hosterLabel = embed.label.takeIf { pageGate != null })
+        }
 
         val nested = markup.select("iframe[allowfullscreen][src], iframe[data-src], #player-embed iframe[src]")
             .map { it.attr("data-src").ifBlank { it.attr("src") } } +
@@ -187,7 +315,22 @@ internal class WebPlayer(
         val frames = nested.mapNotNull { webAddress(response.url, it) }
             .filter { it != response.url && !isTrailer(it) && "/ad" !in URI(it).path }
             .distinct().take(2)
-        return frames.flatMap { resolve(Embed(it, embed.label, response.url), depth + 1) }
+        if (frames.isEmpty()) {
+            return EmbedOutcome(gate = pageGate, hosterLabel = embed.label.takeIf { pageGate != null })
+        }
+        val childOutcomes = frames.map {
+            try { resolveOutcome(Embed(it, embed.label, response.url), depth + 1, activeFetch, supportsAccountLogin) }
+            catch (e: CancellationException) { throw e }
+            catch (e: SiteHttpException) {
+                val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
+                EmbedOutcome(gate = gate, hosterLabel = embed.label.takeIf { gate != null })
+            }
+            catch (_: Exception) { EmbedOutcome() }
+        }
+        val childStreams = childOutcomes.flatMap { it.streams }
+        if (childStreams.isNotEmpty()) return EmbedOutcome(childStreams)
+        val childGate = childOutcomes.firstNotNullOfOrNull { it.gate } ?: pageGate
+        return EmbedOutcome(gate = childGate, hosterLabel = embed.label.takeIf { childGate != null })
     }
 
     // Public player APIs from the Streamix and FireStream ResolveURL adapters (GPLv3).
@@ -232,13 +375,13 @@ internal class WebPlayer(
         return source.copy(headers = source.headers + ("Origin" to origin))
     }
 
-    private suspend fun voeSources(base: String, markup: Document): List<String> {
+    private suspend fun voeSources(base: String, markup: Document, activeFetch: SiteFetch = fetch): List<String> {
         val blob = markup.select("script[type=application/json]").firstNotNullOfOrNull { node ->
             voePayload.matchEntire(node.data().trim())?.let { node to it.groupValues[1] }
         } ?: return emptyList()
         val src = blob.first.nextElementSibling()?.takeIf { it.tagName() == "script" }?.attr("src").orEmpty()
         val js = webAddress(base, src)?.takeIf { URI(it).host == URI(base).host } ?: return emptyList()
-        val noise = voeNoise.find(fetch(js, base).body)?.value ?: return emptyList()
+        val noise = voeNoise.find(activeFetch(js, base).body)?.value ?: return emptyList()
         return decodeVoe(blob.second, voeNoiseEntry.findAll(noise).map { it.groupValues[1] }.toList())
     }
 

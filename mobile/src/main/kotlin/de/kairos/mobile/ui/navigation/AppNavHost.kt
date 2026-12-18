@@ -42,6 +42,7 @@ import de.kairos.mobile.ui.screens.onboarding.TmdbSetupScreen
 import de.kairos.mobile.ui.screens.player.MobilePlayerScreen
 import de.kairos.mobile.ui.screens.profile.ProfileScreen
 import de.kairos.mobile.ui.screens.profile.ProfileViewModel
+import de.kairos.mobile.ui.screens.profile.TvSetupTransferDialog
 import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.shared.model.MediaKind
 import kotlinx.coroutines.CancellationException
@@ -55,9 +56,12 @@ import kotlinx.coroutines.launch
 fun KairosAppNavHost(
     container: KairosAppContainer,
     inPipMode: Boolean,
+    pendingTvSetupUrl: String? = null,
+    onDismissTvSetup: () -> Unit = {},
     onEnterPip: () -> Unit,
     onPlayerPlayingChanged: (Boolean) -> Unit
 ) {
+    var manualTvTransferOpen by remember { mutableStateOf(false) }
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val settings by container.preferences.state.collectAsStateWithLifecycle()
@@ -231,7 +235,8 @@ fun KairosAppNavHost(
                         onTmdbTokenUpdated = {
                             homeViewModel.refresh()
                             discoverViewModel.retry()
-                        }
+                        },
+                        onOpenTvTransfer = { manualTvTransferOpen = true }
                     )
                 }
 
@@ -276,6 +281,17 @@ fun KairosAppNavHost(
                 }
             }
         }
+    }
+
+    if (pendingTvSetupUrl != null || manualTvTransferOpen) {
+        TvSetupTransferDialog(
+            container = container,
+            initialTvUrl = pendingTvSetupUrl,
+            onDismiss = {
+                manualTvTransferOpen = false
+                onDismissTvSetup()
+            }
+        )
     }
 
     // Falls Token gelöscht wurde und kein Dev-Token vorliegt, zurück zum Setup

@@ -20,7 +20,11 @@ internal data class XStreamSite(
     val kind: (String, Element) -> String?,
     val embeds: (Document) -> List<Embed>,
     val series: Boolean = false,
+    val login: ProviderLoginSpec? = null,
 )
+
+internal fun loginSpecFor(providerId: String): ProviderLoginSpec? =
+    xStreamConfigs.firstOrNull { it.id == providerId }?.login
 
 internal fun xStreamSites(fetch: SiteFetch = ::fetchSite, player: WebPlayer = WebPlayer(fetch)): List<StreamProvider> =
     xStreamConfigs.map { HtmlStreamProvider(it, fetch, player) } + listOf(MoflixProvider(fetch, player), AnimeToastProvider(fetch, player))
@@ -33,8 +37,19 @@ internal class HtmlStreamProvider(
     override val id = site.id
     override val name = site.name
     override val hasSeries = site.series
+    override val supportsAccountLogin = site.login != null
     private val searchLock = Mutex()
     private var lastSearch: Pair<String, Pair<Long, List<SiteItem>>>? = null
+
+    private suspend fun activeFetch(): SiteFetch {
+        val login = site.login ?: return fetch
+        if (fetch !== ::fetchSite) return fetch
+        if (KairosProviderAccounts.hasCredentials(site.id)) {
+            runCatching { KairosProviderAccounts.ensureLoggedIn(site.id, login) }
+        }
+        val jar = KairosProviderAccounts.cookieManagerFor(site.id)
+        return { url, referer -> requestSite(url, referer, cookies = jar) }
+    }
 
     override suspend fun search(query: String) = lookup(query).filter { it.kind == "movie" }.map { item ->
         Movie(MediaId(id, item.path), item.title, item.year, item.artwork)
@@ -52,7 +67,7 @@ internal class HtmlStreamProvider(
         val cached = lastSearch?.takeIf { it.first == key && (now - it.second.first) / 1_000_000 < 90_000 }
         val items = cached?.second?.second ?: run {
             val url = site.base + site.searchPath(encode(term))
-            val doc = fetch(url, site.base).document()
+            val doc = activeFetch()(url, site.base).document()
             doc.select(site.cards).mapNotNull { anchor -> parseCard(anchor) }.distinctBy { it.path }
                 .also { lastSearch = key to (now to it) }
         }
@@ -83,7 +98,8 @@ internal class HtmlStreamProvider(
 
     private suspend fun loadEpisodes(id: MediaId, targetSeason: Int?): List<Episode> = supervisorScope {
         val url = page(id) ?: return@supervisorScope emptyList()
-        val show = fetch(url, site.base).document()
+        val currentFetch = activeFetch()
+        val show = currentFetch(url, site.base).document()
         if (site.id == "filmpalast") {
             val prefix = id.value.removeSuffix("/").replace(Regex("""-?s\d+e\d+$"""), "")
             val pattern = Regex(Regex.escape(prefix) + """-?s(\d+)e(\d+)/?$""")
@@ -99,7 +115,7 @@ internal class HtmlStreamProvider(
         if (site.id == "streamcloud") {
             val embed = show.selectFirst("iframe[src*=/serial/]")?.absUrl("src")?.takeIf(::isCatalogEmbed)
             if (embed != null) {
-                val data = catalogEmbedData(fetch(embed, url))?.obj("tv") ?: return@supervisorScope emptyList()
+                val data = catalogEmbedData(currentFetch(embed, url))?.obj("tv") ?: return@supervisorScope emptyList()
                 return@supervisorScope data.objects("seasons").flatMap { season ->
                     val seasonNumber = season.firstText("season_number").toIntOrNull() ?: return@flatMap emptyList()
                     if (targetSeason != null && seasonNumber != targetSeason) return@flatMap emptyList()
@@ -133,7 +149,7 @@ internal class HtmlStreamProvider(
 
         val pages = listOf(show) + seasons.chunked(5).flatMap { batch ->
             batch.map { address -> async {
-                try { fetch(address, url).document() }
+                try { currentFetch(address, url).document() }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
             } }.awaitAll().filterNotNull()
@@ -156,34 +172,57 @@ internal class HtmlStreamProvider(
 
     override suspend fun resolve(id: MediaId) = streams(id).firstOrNull()?.url
 
-    override suspend fun streams(id: MediaId): List<ResolvedStream> {
-        val url = page(id) ?: return emptyList()
+    override suspend fun streams(id: MediaId): List<ResolvedStream> = resolveStreams(id).streams
+
+    override suspend fun resolveStreams(id: MediaId): StreamResolutionResult {
+        val url = page(id) ?: return StreamResolutionResult(emptyList())
+        val currentFetch = activeFetch()
         if (site.id == "einschalten") {
             val number = URI(url).path.removePrefix("/movies/").takeIf { it.matches(Regex("[0-9]+")) }
-                ?: return emptyList()
-            val watch = fetch(site.base + "/api/movies/$number/watch", url)
-            val payload = JsonParser.parseString(watch.body) as? com.google.gson.JsonObject ?: return emptyList()
-            return player.sources(listOf(Embed(payload.string("streamUrl"), site.name, url)))
+                ?: return StreamResolutionResult(emptyList())
+            val watch = currentFetch(site.base + "/api/movies/$number/watch", url)
+            val payload = JsonParser.parseString(watch.body) as? com.google.gson.JsonObject
+                ?: return StreamResolutionResult(emptyList())
+            return player.sourcesDetailed(listOf(Embed(payload.string("streamUrl"), site.name, url)), supportsAccountLogin, currentFetch)
         }
         if (site.id == "streamcloud") {
             val episode = Regex("""^(.*)/staffel-(\d+)/episode-(\d+)$""").matchEntire(id.value)
             if (episode != null) {
                 val showUrl = site.base + episode.groupValues[1]
-                val show = fetch(showUrl, site.base).document()
+                val show = currentFetch(showUrl, site.base).document()
                 val embed = show.selectFirst("iframe[src*=/serial/]")?.absUrl("src")?.takeIf(::isCatalogEmbed)
-                    ?: return emptyList()
-                val data = catalogEmbedData(fetch(embed, showUrl))?.obj("tv") ?: return emptyList()
+                    ?: return StreamResolutionResult(emptyList())
+                val data = catalogEmbedData(currentFetch(embed, showUrl))?.obj("tv")
+                    ?: return StreamResolutionResult(emptyList())
                 val match = data.objects("seasons").firstOrNull {
                     it.firstText("season_number") == episode.groupValues[2]
                 }?.objects("episodes")?.firstOrNull { it.firstText("episode_number") == episode.groupValues[3] }
-                    ?: return emptyList()
-                return player.sources(extractEmbeds(match, embed))
+                    ?: return StreamResolutionResult(emptyList())
+                return player.sourcesDetailed(extractEmbeds(match, embed), supportsAccountLogin, currentFetch)
             }
         }
-        if (site.id == "filmo") return player.sources(filmoEmbeds(url))
-        val doc = fetch(url, site.base).document()
-        if (sitePath(doc.location(), doc.location()) == null) return emptyList()
-        return player.sources(site.embeds(doc) + webVideoTags(doc))
+        if (site.id == "filmo") return player.sourcesDetailed(filmoEmbeds(url), supportsAccountLogin, currentFetch)
+        val response = try {
+            currentFetch(url, site.base)
+        } catch (e: SiteHttpException) {
+            val gate = detectStreamGate(e.url, e.status, e.body, supportsAccountLogin)
+            return if (gate != null) {
+                StreamResolutionResult(emptyList(), blockedBy = gate, blockedHosters = listOf(site.name))
+            } else {
+                throw e
+            }
+        }
+        val doc = response.document()
+        if (sitePath(doc.location(), doc.location()) == null) return StreamResolutionResult(emptyList())
+        val embeds = site.embeds(doc) + webVideoTags(doc)
+        if (embeds.isEmpty()) {
+            val gate = detectStreamGate(response.url, 200, response.body, supportsAccountLogin)
+            if (gate != null) {
+                return StreamResolutionResult(emptyList(), blockedBy = gate, blockedHosters = listOf(site.name))
+            }
+            return StreamResolutionResult(emptyList())
+        }
+        return player.sourcesDetailed(embeds, supportsAccountLogin, currentFetch)
     }
 
     private fun page(id: MediaId): String? {
@@ -234,9 +273,13 @@ private fun Document.embedAttributes(selector: String, vararg attrs: String): Li
         val url = attrs.firstNotNullOfOrNull { attr -> webAddress(location(), element.attr(attr)) } ?: return@mapNotNull null
         if (isTrailer(url)) return@mapNotNull null
         val group = element.closest(".currentStreamLinks")
-        val label = listOf(element.attr("data-provider-name"), group?.selectFirst(".hostName")?.text(),
-            element.attr("title"), URI(url).host)
-            .firstNotNullOf { it?.takeIf(String::isNotBlank) }
+        val label = listOf(
+            element.attr("data-provider-name"),
+            element.selectFirst("h4")?.text(),
+            group?.selectFirst(".hostName")?.text(),
+            element.attr("title"),
+            URI(url).host
+        ).firstNotNullOf { it?.takeIf(String::isNotBlank) }
         Embed(url, label, location())
     }
 
@@ -276,9 +319,14 @@ private val xStreamConfigs = listOf(
         } }, { doc -> doc.embedAttributes("#player iframe[src], .player iframe[src]", "src") }, series = true),
     XStreamSite("serienstream", "Serienstream", "https://serienstream.to", { "/suche?term=$it" },
         "a.text-decoration-none[href^=/serie/]", { path, _ -> "series".takeIf { path.trimEnd('/').count { it == '/' } == 2 } },
-        { doc -> doc.embedAttributes("button.link-box[data-play-url]", "data-play-url") }, series = true),
+        { doc -> doc.embedAttributes(
+            "button.link-box[data-play-url], [data-link-target], a.watchEpisode[href*=/redirect/]",
+            "data-play-url", "data-link-target", "href"
+        ) }, series = true, login = ProviderLoginSpec("https://serienstream.to/login")),
     XStreamSite("aniworld", "AniWorld", "https://aniworld.to", { "/animes" },
         "li > a[href^=/anime/]", { path, _ -> "series".takeIf { path.trimEnd('/').count { it == '/' } == 2 } },
-        { doc -> doc.embedAttributes("[data-play-url], [data-link-target], iframe[allowfullscreen][src]",
-            "data-play-url", "data-link-target", "src") }, series = true),
+        { doc -> doc.embedAttributes(
+            "[data-play-url], [data-link-target], a.watchEpisode[href*=/redirect/], iframe[allowfullscreen][src]",
+            "data-play-url", "data-link-target", "href", "src"
+        ) }, series = true, login = ProviderLoginSpec("https://aniworld.to/login")),
 )

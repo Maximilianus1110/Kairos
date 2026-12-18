@@ -6,11 +6,14 @@ import de.kairos.shared.model.SourceSelectionMode
 import de.kairos.shared.model.TvUiStyle
 import de.kairos.tv.KairosDnsMode
 import de.kairos.tv.KairosNetworkConfig
+import de.kairos.tv.KairosProviderAccounts
+import de.kairos.tv.ProviderCredentials
 import de.kairos.tv.UpdateToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class KairosSettingsSnapshot(
     val autoPlayNext: Boolean = true,
@@ -26,21 +29,83 @@ data class KairosSettingsSnapshot(
     val disabledProviderIds: Set<String> = emptySet(),
     val recentSearches: List<String> = emptyList(),
     val hasCustomTmdbToken: Boolean = false,
-    val hasEffectiveTmdbToken: Boolean = false
+    val hasEffectiveTmdbToken: Boolean = false,
+    val providerAccountEmails: Map<String, String> = emptyMap()
 )
 
 /**
- * Zentrale Einstellungs- und verschlüsselte TMDB-Token-Verwaltung für Kairos Android.
+ * Zentrale Einstellungs- und verschlüsselte Zugangsdaten-Verwaltung für Kairos Android.
  */
 class KairosPreferences(
     context: Context,
     private val devDefaultTmdbToken: String = ""
 ) {
-    private val prefs = context.applicationContext.getSharedPreferences("kairos-mobile-prefs", Context.MODE_PRIVATE)
-    private val encryptedTmdb = UpdateToken(context.applicationContext, "tmdb-token")
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("kairos-mobile-prefs", Context.MODE_PRIVATE)
+    private val encryptedTmdb = UpdateToken(appContext, "tmdb-token")
 
-    private val _state = MutableStateFlow(loadSnapshot().also { KairosNetworkConfig.dnsMode = it.dnsMode })
+    private val _state = MutableStateFlow(
+        loadSnapshot().also {
+            KairosNetworkConfig.dnsMode = it.dnsMode
+            syncProviderAccountsToEngine()
+        }
+    )
     val state: StateFlow<KairosSettingsSnapshot> = _state.asStateFlow()
+
+    fun saveProviderAccount(providerId: String, email: String, password: String) {
+        val cleanId = sanitizeProviderId(providerId) ?: return
+        val cleanEmail = email.trim()
+        val cleanPassword = password.trim()
+        if (cleanEmail.isBlank() || cleanPassword.isBlank()) {
+            clearProviderAccount(cleanId)
+            return
+        }
+        val payload = JSONObject()
+            .put("email", cleanEmail)
+            .put("password", cleanPassword)
+            .toString()
+        accountTokenStore(cleanId).save(payload)
+        val ids = prefs.getStringSet(KEY_PROVIDER_ACCOUNT_IDS, emptySet()).orEmpty().toMutableSet()
+        ids.add(cleanId)
+        prefs.edit().putStringSet(KEY_PROVIDER_ACCOUNT_IDS, ids).apply()
+        KairosProviderAccounts.setCredentials(cleanId, ProviderCredentials(cleanEmail, cleanPassword))
+        refresh()
+    }
+
+    fun clearProviderAccount(providerId: String) {
+        val cleanId = sanitizeProviderId(providerId) ?: return
+        runCatching { accountTokenStore(cleanId).clear() }
+        val ids = prefs.getStringSet(KEY_PROVIDER_ACCOUNT_IDS, emptySet()).orEmpty().toMutableSet()
+        ids.remove(cleanId)
+        prefs.edit().putStringSet(KEY_PROVIDER_ACCOUNT_IDS, ids).apply()
+        KairosProviderAccounts.setCredentials(cleanId, null)
+        refresh()
+    }
+
+    fun readProviderCredentials(providerId: String): ProviderCredentials? {
+        val cleanId = sanitizeProviderId(providerId) ?: return null
+        val raw = runCatching { accountTokenStore(cleanId).read() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            val email = json.optString("email").trim()
+            val password = json.optString("password").trim()
+            ProviderCredentials(email, password).takeIf { it.isValid }
+        }.getOrNull()
+    }
+
+    private fun syncProviderAccountsToEngine() {
+        val ids = prefs.getStringSet(KEY_PROVIDER_ACCOUNT_IDS, emptySet()).orEmpty()
+        ids.forEach { id ->
+            val creds = readProviderCredentials(id)
+            KairosProviderAccounts.setCredentials(id, creds)
+        }
+    }
+
+    private fun accountTokenStore(providerId: String): UpdateToken =
+        UpdateToken(appContext, "provider-account-$providerId")
+
+    private fun sanitizeProviderId(raw: String): String? =
+        raw.trim().lowercase().takeIf { it.matches(Regex("[a-z0-9_-]{1,40}")) }
 
     fun effectiveTmdbToken(): String? {
         val stored = runCatching { encryptedTmdb.read() }.getOrNull()?.trim()
@@ -140,6 +205,11 @@ class KairosPreferences(
         refresh()
     }
 
+    fun setDisabledProviders(disabledIds: Set<String>) {
+        prefs.edit().putStringSet(KEY_DISABLED_PROVIDERS, disabledIds.toSet()).apply()
+        refresh()
+    }
+
     fun enabledProviderIds(allIds: Collection<String>): Set<String> {
         val disabled = _state.value.disabledProviderIds
         return allIds.filterTo(LinkedHashSet()) { it !in disabled }
@@ -212,6 +282,13 @@ class KairosPreferences(
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
         }.getOrDefault(emptyList())
 
+        val accountIds = prefs.getStringSet(KEY_PROVIDER_ACCOUNT_IDS, emptySet()).orEmpty()
+        val accountEmails = buildMap {
+            accountIds.forEach { id ->
+                readProviderCredentials(id)?.let { creds -> put(id, creds.email) }
+            }
+        }
+
         return KairosSettingsSnapshot(
             autoPlayNext = prefs.getBoolean(KEY_AUTOPLAY, true),
             nightMode = prefs.getBoolean(KEY_NIGHT_MODE, false),
@@ -226,7 +303,8 @@ class KairosPreferences(
             disabledProviderIds = prefs.getStringSet(KEY_DISABLED_PROVIDERS, emptySet()).orEmpty().toSet(),
             recentSearches = recent,
             hasCustomTmdbToken = hasCustom,
-            hasEffectiveTmdbToken = hasEffective
+            hasEffectiveTmdbToken = hasEffective,
+            providerAccountEmails = accountEmails
         )
     }
 
@@ -243,6 +321,7 @@ class KairosPreferences(
         const val KEY_COMPACT_GRID = "compact_library_grid"
         const val KEY_DISABLED_PROVIDERS = "disabled_providers"
         const val KEY_RECENT_SEARCHES = "recent_searches"
+        const val KEY_PROVIDER_ACCOUNT_IDS = "provider_account_ids"
         const val MAX_RECENT_SEARCHES = 10
     }
 }
