@@ -3,10 +3,10 @@
   "channel": "main",
   "app": "mobile",
   "versionName": "0.2.0",
-  "versionCode": 10006,
-  "commitSha": "4f21f82",
-  "commitMessage": "Merge branch 'dev' ",
-  "builtAt": "2026-12-18T13:40:20Z",
+  "versionCode": 10011,
+  "commitSha": "5a601fa",
+  "commitMessage": "Add provider account logins, fallback gate reporting, and Mobile-to-TV setup sync ",
+  "builtAt": "2026-12-18T16:43:10Z",
   "apkPath": "channels/main/Kairos-Mobile.apk",
-  "apkSize": 4693723
+  "apkSize": 4729779
 }
