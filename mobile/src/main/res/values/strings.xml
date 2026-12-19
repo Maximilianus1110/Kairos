@@ -198,7 +198,7 @@
     <string name="profile_dns_subtitle">Verschlüsseltes DNS (DoH) für Suche und Videoplayer</string>
     <string name="profile_tmdb_title">TMDB API Read Access Token</string>
     <string name="profile_tmdb_configured">Hinterlegt (verschlüsselt)</string>
-    <string name="profile_tmdb_dev_default">Entwicklungs-Standard aktiv</string>
+    <string name="profile_tmdb_dev_default">Mitgelieferter TMDB-Token aktiv</string>
     <string name="profile_tmdb_missing">Nicht eingerichtet</string>
     <string name="profile_tmdb_change">Ändern</string>
     <string name="profile_group_provider_accounts">Anbieter-Logins</string>

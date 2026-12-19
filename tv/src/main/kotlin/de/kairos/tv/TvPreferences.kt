@@ -592,6 +592,7 @@ internal fun MainActivity.TvPreferences(
                             SettingsCard(
                                 "THE MOVIE DATABASE (TMDB)",
                                 if (settings.hasCustomTmdbToken) "Eigener TMDB-Token verschlüsselt gespeichert."
+                                else if (settings.hasEffectiveTmdbToken) "Mitgelieferter TMDB-Token aktiv."
                                 else "TMDB liefert deutsche Titel, Beschreibungen, Filmlogos, Staffeln & Empfehlungen.",
                                 palette = palette
                             ) {

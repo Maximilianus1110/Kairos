@@ -6,20 +6,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Optionales Entwicklungs-Token aus local.properties oder Umgebungsvariable KAIROS_TMDB_TOKEN.
-// Bleibt im Repository leer; Nutzer richten ihren Token regulär beim ersten App-Start ein.
+// Gemeinsamer Standard für APKs. Ein persönlicher Token hat Vorrang.
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use(::load)
 }
 val devTmdbToken: String = (
-    localProps.getProperty("KAIROS_TMDB_TOKEN")
+    localProps.getProperty("KAIROS_TMDB_TOKEN")?.takeIf(String::isNotBlank)
         ?: System.getenv("KAIROS_TMDB_TOKEN")
         ?: ""
 ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
 
-val baseVersionCode = 6
-val baseVersionName = "0.2.0"
+val baseVersionCode = 7
+val baseVersionName = "0.3.0"
 val resolvedVersionCode = (findProperty("KAIROS_VERSION_CODE") as String?)?.toIntOrNull() ?: baseVersionCode
 val resolvedVersionName = (findProperty("KAIROS_VERSION_NAME") as String?)?.takeIf(String::isNotBlank) ?: baseVersionName
 val ciKeystoreFile = System.getenv("KAIROS_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }

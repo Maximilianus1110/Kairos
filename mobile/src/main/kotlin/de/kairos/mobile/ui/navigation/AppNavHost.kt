@@ -179,10 +179,6 @@ fun KairosAppNavHost(
                                     container.tmdb.clearCache()
                                     homeViewModel.refresh()
                                     discoverViewModel.retry()
-                                    navController.navigate(KairosTab.HOME.route) {
-                                        popUpTo(KairosRoutes.SETUP) { inclusive = true }
-                                        launchSingleTop = true
-                                    }
                                 } else {
                                     error = "TMDB hat den Token abgelehnt. Bitte API Read Access Token (v4) prüfen."
                                 }
@@ -202,11 +198,7 @@ fun KairosAppNavHost(
                             discoverViewModel.applyExternalFilter(kind, genreId)
                             navigateToTab(KairosTab.DISCOVER)
                         },
-                        onOpenSetup = {
-                            navController.navigate(KairosRoutes.SETUP) {
-                                popUpTo(KairosTab.HOME.route) { inclusive = true }
-                            }
-                        }
+                        onOpenSetup = { navigateToTab(KairosTab.PROFILE) }
                     )
                 }
 
@@ -297,9 +289,15 @@ fun KairosAppNavHost(
         )
     }
 
-    // Falls Token gelöscht wurde und kein Dev-Token vorliegt, zurück zum Setup
-    LaunchedEffect(settings.hasEffectiveTmdbToken) {
-        if (!settings.hasEffectiveTmdbToken && currentRoute != KairosRoutes.SETUP) {
+    // Auch nach Wiederherstellung des Backstacks nur ohne Token einrichten.
+    LaunchedEffect(settings.hasEffectiveTmdbToken, currentRoute) {
+        if (currentRoute == null) return@LaunchedEffect
+        if (settings.hasEffectiveTmdbToken && currentRoute == KairosRoutes.SETUP) {
+            navController.navigate(KairosTab.HOME.route) {
+                popUpTo(KairosRoutes.SETUP) { inclusive = true }
+                launchSingleTop = true
+            }
+        } else if (!settings.hasEffectiveTmdbToken && currentRoute != KairosRoutes.SETUP) {
             navController.navigate(KairosRoutes.SETUP) {
                 popUpTo(0) { inclusive = true }
             }
