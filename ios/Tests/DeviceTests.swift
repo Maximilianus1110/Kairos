@@ -27,7 +27,7 @@ final class DeviceTests: XCTestCase {
         XCTAssertEqual(player.currentTime().seconds, 1, accuracy: 0.1)
     }
 
-    @MainActor func testBrandAndResponsiveLayout() {
+    @MainActor func testBrandAndResponsiveLayout() async throws {
         XCTAssertNotNil(UIFont(name: "Figtree-Regular", size: 15))
         XCTAssertNotNil(UIFont(name: "Figtree-Bold", size: 15))
         XCTAssertNotNil(UIImage(named: "KairosMark"))
@@ -38,20 +38,51 @@ final class DeviceTests: XCTestCase {
             CGSize(width: 375, height: 667), CGSize(width: 430, height: 932),
             CGSize(width: 768, height: 1024), CGSize(width: 1194, height: 834),
         ] {
-            let content = Details(title: movie).environmentObject(library)
-                .environment(\.horizontalSizeClass, size.width >= 700 ? .regular : .compact)
-                .preferredColorScheme(.dark)
-            let controller = UIHostingController(rootView: content)
-            controller.view.frame = CGRect(origin: .zero, size: size)
-            controller.view.layoutIfNeeded()
-            let image = UIGraphicsImageRenderer(size: size).image { context in
-                controller.view.layer.render(in: context.cgContext)
-            }
-            XCTAssertEqual(image.size, size)
-            let attachment = XCTAttachment(image: image)
-            attachment.name = "Kairos-Details-\(Int(size.width))"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            try await capture(Details(title: movie).environmentObject(library), "Details", size)
+            try await capture(TokenSetup().environmentObject(library), "Einrichtung", size)
         }
+    }
+
+    @MainActor private func capture<V: View>(_ screen: V, _ name: String, _ size: CGSize) async throws {
+        // SwiftUI scroll views need a live window to draw their contents. Keep the
+        // host at the requested size even when it exceeds the simulator viewport.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let container = UIViewController()
+        window.rootViewController = container
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        let content = screen.environment(\.horizontalSizeClass, size.width >= 700 ? .regular : .compact)
+            .environment(\.colorScheme, .dark).font(.fig(15)).tint(.brand)
+            .frame(width: size.width, height: size.height).background(Color.ink)
+        let host = UIHostingController(rootView: content)
+        host.safeAreaRegions = []
+        container.addChild(host)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        container.view.addSubview(host.view)
+        host.didMove(toParent: container)
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Kairos-\(name)-\(Int(size.width))"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertEqual(image.size, size)
+
+        // Require both dark background and bright content, not just a correctly sized bitmap.
+        let sample = try XCTUnwrap(CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8,
+            bytesPerRow: 96, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        sample.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 96, height: 96))
+        let data = try XCTUnwrap(sample.data)
+        let values = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: 96 * 96)
+        XCTAssertTrue(values.contains { $0 < 60 }, attachment.name ?? name)
+        XCTAssertTrue(values.contains { $0 > 100 }, attachment.name ?? name)
     }
 }
