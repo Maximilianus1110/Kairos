@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import de.kairos.mobile.R
 import de.kairos.mobile.ui.components.KairosBottomSheet
+import de.kairos.mobile.ui.components.KairosIconButton
 import de.kairos.mobile.ui.components.KairosPrimaryButton
 import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.mobile.ui.theme.KairosShapes
@@ -67,6 +69,7 @@ fun SourcePickerSheet(
     posterUrl: String?,
     update: SourceResolutionUpdate,
     onSelectSource: (ResolvedMediaSource) -> Unit,
+    onDownloadSource: ((ResolvedMediaSource) -> Unit)? = null,
     onRetry: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -216,7 +219,8 @@ fun SourcePickerSheet(
                     items(update.sources, key = { it.id }) { source ->
                         SourceRowItem(
                             source = source,
-                            onClick = { onSelectSource(source) }
+                            onClick = { onSelectSource(source) },
+                            onDownload = onDownloadSource?.let { callback -> { callback(source) } }
                         )
                     }
                 }
@@ -322,7 +326,8 @@ private fun ProviderStatusRow(result: ProviderCheckResult) {
 @Composable
 private fun SourceRowItem(
     source: ResolvedMediaSource,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null
 ) {
     val borderColor = if (source.isPreferred) KairosColors.Primary else KairosColors.Border
     val bgColor = if (source.isPreferred) {
@@ -340,7 +345,7 @@ private fun SourceRowItem(
             .clickable(onClick = onClick)
             .padding(horizontal = KairosSpacing.Md, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
     ) {
         Column(
             modifier = Modifier.weight(1f),
@@ -384,6 +389,17 @@ private fun SourceRowItem(
                     SourceBadge(text = fmt, highlight = false)
                 }
             }
+        }
+
+        if (onDownload != null) {
+            KairosIconButton(
+                icon = Icons.Outlined.Download,
+                contentDescription = stringResource(R.string.download_action_start),
+                onClick = onDownload,
+                tint = KairosColors.TextSecondary,
+                containerColor = KairosColors.SurfaceElevated,
+                borderColor = KairosColors.Border
+            )
         }
 
         Box(

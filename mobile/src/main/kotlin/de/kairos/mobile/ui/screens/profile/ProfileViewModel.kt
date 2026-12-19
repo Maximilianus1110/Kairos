@@ -3,6 +3,7 @@ package de.kairos.mobile.ui.screens.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.kairos.mobile.KairosAppContainer
+import de.kairos.mobile.downloads.DownloadStorageSummary
 import de.kairos.shared.model.SourceSelectionMode
 import de.kairos.shared.storage.KairosSettingsSnapshot
 import de.kairos.tv.KairosProviderAccounts
@@ -28,11 +29,12 @@ data class ProfileUiState(
     val tmdbMessage: String? = null,
     val providerAccountBusy: Boolean = false,
     val providerAccountMessage: String? = null,
-    val providers: List<ProviderDescriptor> = emptyList()
+    val providers: List<ProviderDescriptor> = emptyList(),
+    val downloadStorageSummary: DownloadStorageSummary = DownloadStorageSummary()
 )
 
 /**
- * ViewModel für Profil & Einstellungen: Wiedergabepräferenzen, Trakt-Sync, TMDB-Token und xStream-Anbieter.
+ * ViewModel für Profil & Einstellungen: Wiedergabepräferenzen, Speicherverwaltung, Trakt-Sync, TMDB-Token und xStream-Anbieter.
  */
 class ProfileViewModel(
     private val container: KairosAppContainer
@@ -47,11 +49,19 @@ class ProfileViewModel(
 
     init {
         viewModelScope.launch {
-            combine(container.preferences.state, container.sync.traktConnected) { settings, connected ->
-                settings to connected
-            }.collect { (settings, connected) ->
+            combine(
+                container.preferences.state,
+                container.sync.traktConnected,
+                container.downloads.storageSummary
+            ) { settings, connected, storageSummary ->
+                Triple(settings, connected, storageSummary)
+            }.collect { (settings, connected, storageSummary) ->
                 _uiState.update {
-                    it.copy(settings = settings, traktConnected = connected)
+                    it.copy(
+                        settings = settings,
+                        traktConnected = connected,
+                        downloadStorageSummary = storageSummary
+                    )
                 }
             }
         }
@@ -63,6 +73,7 @@ class ProfileViewModel(
     fun setDnsMode(mode: de.kairos.tv.KairosDnsMode) = container.preferences.setDnsMode(mode)
     fun setUpdateBranch(branch: String) = container.preferences.setUpdateBranch(branch)
     fun toggleProvider(providerId: String, enabled: Boolean) = container.preferences.toggleProvider(providerId, enabled)
+    fun clearAllDownloads() = container.downloads.removeAll()
 
     fun saveProviderAccount(
         providerId: String,
@@ -95,6 +106,12 @@ class ProfileViewModel(
     fun clearProviderAccount(providerId: String, providerName: String) {
         container.preferences.clearProviderAccount(providerId)
         _uiState.update { it.copy(providerAccountMessage = "$providerName-Zugangsdaten entfernt.") }
+    }
+
+    fun clearTmdbToken() {
+        container.preferences.clearTmdbToken()
+        container.tmdb.clearCache()
+        _uiState.update { it.copy(tmdbMessage = null) }
     }
 
     fun saveTmdbToken(rawToken: String, onSuccess: () -> Unit = {}) {

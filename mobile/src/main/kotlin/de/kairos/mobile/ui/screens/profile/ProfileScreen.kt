@@ -25,10 +25,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -57,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.kairos.mobile.BuildConfig
 import de.kairos.mobile.R
+import de.kairos.mobile.downloads.formatStorageBytes
 import de.kairos.mobile.ui.components.KairosPrimaryButton
+import de.kairos.mobile.ui.components.KairosProgressBar
 import de.kairos.mobile.ui.components.KairosSecondaryButton
 import de.kairos.mobile.ui.theme.KairosColors
 import de.kairos.mobile.ui.theme.KairosShapes
@@ -73,7 +77,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Profil & Einstellungen gemäß DESIGN.md Abschnitt 7.6:
- * Klare Einstellungsgruppen (Wiedergabe, Netzwerk & DNS, Synchronisation & Katalog, xStream-Anbieter, App-Infos).
+ * Klare Einstellungsgruppen (Wiedergabe, Speicher & Downloads, Netzwerk & DNS, Synchronisation & Katalog, xStream-Anbieter, App-Infos).
  */
 @Composable
 fun ProfileScreen(
@@ -87,6 +91,7 @@ fun ProfileScreen(
     val context = LocalContext.current
     var showTmdbDialog by remember { mutableStateOf(false) }
     var showTraktDialog by remember { mutableStateOf(false) }
+    var confirmClearDownloads by remember { mutableStateOf(false) }
     var editingAccountProvider by remember { mutableStateOf<de.kairos.tv.ProviderDescriptor?>(null) }
     var providerEmailInput by remember { mutableStateOf("") }
     var providerPasswordInput by remember { mutableStateOf("") }
@@ -194,6 +199,91 @@ fun ProfileScreen(
                         )
                     }
                 )
+            }
+        }
+
+        // Gruppe: Speicher & Downloads (DESIGN.md §7.6)
+        item(key = "group_storage") {
+            val summary = state.downloadStorageSummary
+            val usedFormatted = formatStorageBytes(summary.usedBytes)
+            val freeFormatted = formatStorageBytes(summary.availableDeviceBytes)
+            val subtitleText = if (summary.totalCount > 0) usedFormatted else null
+
+            SettingsGroup(
+                title = stringResource(R.string.profile_group_storage),
+                subtitle = subtitleText
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(KairosSpacing.Md),
+                    verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storage,
+                            contentDescription = null,
+                            tint = if (summary.totalCount > 0) KairosColors.Primary else KairosColors.TextMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.profile_storage_downloads_title),
+                                style = KairosTextStyles.CardTitle,
+                                color = KairosColors.TextPrimary
+                            )
+                            val countSummary = if (summary.totalCount == 0) {
+                                stringResource(R.string.profile_storage_empty)
+                            } else {
+                                val base = stringResource(
+                                    R.string.profile_storage_summary,
+                                    summary.totalCount,
+                                    usedFormatted
+                                )
+                                if (summary.activeCount > 0) {
+                                    "$base · ${stringResource(R.string.download_storage_active_count, summary.activeCount)}"
+                                } else {
+                                    base
+                                }
+                            }
+                            Text(
+                                text = countSummary,
+                                style = KairosTextStyles.Metadata,
+                                color = KairosColors.TextSecondary
+                            )
+                            Text(
+                                text = stringResource(R.string.profile_storage_free, freeFormatted),
+                                style = KairosTextStyles.Metadata,
+                                color = KairosColors.TextMuted
+                            )
+                        }
+                    }
+
+                    if (summary.usedBytes > 0L || summary.availableDeviceBytes > 0L) {
+                        KairosProgressBar(
+                            progress = summary.usageFraction,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(KairosShapes.Chip)
+                        )
+                    }
+
+                    if (summary.totalCount > 0) {
+                        KairosSecondaryButton(
+                            text = stringResource(R.string.profile_storage_clear_all),
+                            icon = Icons.Outlined.DeleteOutline,
+                            onClick = { confirmClearDownloads = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
 
@@ -701,6 +791,16 @@ fun ProfileScreen(
                         style = KairosTextStyles.Metadata,
                         color = KairosColors.TextSecondary
                     )
+                    if (state.settings.hasCustomTmdbToken) {
+                        TextButton(
+                            enabled = !state.tmdbValidating,
+                            onClick = {
+                                viewModel.clearTmdbToken()
+                                showTmdbDialog = false
+                                onTmdbTokenUpdated()
+                            }
+                        ) { Text("Eigenen Token entfernen") }
+                    }
                     OutlinedTextField(
                         value = tmdbInput,
                         onValueChange = { tmdbInput = it },
@@ -888,6 +988,53 @@ fun ProfileScreen(
                     ) {
                         Text(stringResource(R.string.action_cancel), color = KairosColors.TextSecondary)
                     }
+                }
+            }
+        )
+    }
+
+    if (confirmClearDownloads) {
+        AlertDialog(
+            onDismissRequest = { confirmClearDownloads = false },
+            containerColor = KairosColors.SurfaceElevated,
+            title = {
+                Text(
+                    text = stringResource(R.string.download_delete_all_confirm_title),
+                    style = KairosTextStyles.SectionTitle,
+                    color = KairosColors.TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        R.string.download_delete_all_confirm_message,
+                        formatStorageBytes(state.downloadStorageSummary.usedBytes)
+                    ),
+                    style = KairosTextStyles.Body,
+                    color = KairosColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearAllDownloads()
+                        confirmClearDownloads = false
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.download_delete_confirm_action),
+                        style = KairosTextStyles.Button,
+                        color = KairosColors.Error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearDownloads = false }) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = KairosTextStyles.Button,
+                        color = KairosColors.TextSecondary
+                    )
                 }
             }
         )

@@ -216,7 +216,10 @@ internal fun MainActivity.TvPreferences(
                 itemsIndexed(tabs, key = { _, t -> t.name }) { idx, tab ->
                     val subtitle = when (tab) {
                         SettingsTab.DESIGN -> settings.tvUiStyle.displayTitle()
-                        SettingsTab.PLAYBACK -> "Tempo ${formatSpeedLabel(settings.playbackSpeed)}"
+                        SettingsTab.PLAYBACK -> buildList {
+                            add("Tempo ${formatSpeedLabel(settings.playbackSpeed)}")
+                            if (settings.nightMode) add("Nachtmodus")
+                        }.joinToString(" · ")
                         SettingsTab.HOME -> "$visibleCategoriesCount / ${settings.homeSectionOrder.size} sichtbar"
                         SettingsTab.NETWORK -> settings.dnsMode.label.substringBefore(" (")
                         SettingsTab.ACCOUNTS -> if (connected) "Trakt aktiv · TMDB" else "Nur lokal · TMDB"
@@ -303,7 +306,7 @@ internal fun MainActivity.TvPreferences(
                         item("pb_behavior") {
                             SettingsCard(
                                 "WIEDERGABE-VERHALTEN",
-                                "Steuere Autoplay, Nachtmodus und ob vor dem Start automatisch gespielt oder die Quellenliste geöffnet wird.",
+                                "Steuere Autoplay für die nächste Folge (inkl. automatischem Staffelwechsel) und ob vor dem Start direkt gespielt oder die Quellenliste geöffnet wird.",
                                 palette = palette
                             ) {
                                 FlowRow(
@@ -318,14 +321,6 @@ internal fun MainActivity.TvPreferences(
                                         symbol = TvSymbol.NEXT
                                     ) {
                                         prefs.setAutoPlayNext(!settings.autoPlayNext)
-                                    }
-                                    TvButton(
-                                        text = if (settings.nightMode) "Nachtmodus · Ein" else "Nachtmodus · Aus",
-                                        selected = settings.nightMode,
-                                        pill = palette.pillButtons,
-                                        symbol = TvSymbol.MOON
-                                    ) {
-                                        prefs.setNightMode(!settings.nightMode)
                                     }
                                 }
                                 FlowRow(
@@ -349,6 +344,25 @@ internal fun MainActivity.TvPreferences(
                                     ) {
                                         prefs.setSourceSelectionMode(SourceSelectionMode.ALWAYS_ASK)
                                     }
+                                }
+                            }
+                        }
+                        item("pb_nightmode") {
+                            SettingsCard(
+                                "NACHTMODUS",
+                                "Hebt leise Dialoge gezielt an und dämpft laute Effekte, Explosionen sowie tiefe Bässe für entspanntes Schauen am Abend – jederzeit auch direkt im Player über das Mond-Symbol umschaltbar.",
+                                palette = palette
+                            ) {
+                                TvButton(
+                                    text = if (settings.nightMode) "Nachtmodus · Ein" else "Nachtmodus · Aus",
+                                    modifier = Modifier.detailEntry(isLeftEdge = true),
+                                    selected = settings.nightMode,
+                                    pill = palette.pillButtons,
+                                    symbol = TvSymbol.MOON
+                                ) {
+                                    val next = !settings.nightMode
+                                    prefs.setNightMode(next)
+                                    notice = if (next) "Nachtmodus aktiviert." else "Nachtmodus deaktiviert."
                                 }
                             }
                         }
@@ -578,6 +592,7 @@ internal fun MainActivity.TvPreferences(
                             SettingsCard(
                                 "THE MOVIE DATABASE (TMDB)",
                                 if (settings.hasCustomTmdbToken) "Eigener TMDB-Token verschlüsselt gespeichert."
+                                else if (settings.hasEffectiveTmdbToken) "Mitgelieferter TMDB-Token aktiv."
                                 else "TMDB liefert deutsche Titel, Beschreibungen, Filmlogos, Staffeln & Empfehlungen.",
                                 palette = palette
                             ) {

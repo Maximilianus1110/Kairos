@@ -92,8 +92,18 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :kairos-engine:jvmTest :shared:desktopTest :mobile:testDebugUnitTest --stacktrace
 
+      - name: Check shared TMDb token
+        env:
+          KAIROS_TMDB_TOKEN: ${{ secrets.KAIROS_TMDB_TOKEN || secrets.TMDB_TOKEN }}
+        run: |
+          if [[ ! "$KAIROS_TMDB_TOKEN" =~ [^[:space:]] ]]; then
+            echo "::error::KAIROS_TMDB_TOKEN fehlt in den Actions-Secrets."
+            exit 1
+          fi
+
       - name: Build signed Kairos TV & Mobile Release APKs
         env:
+          KAIROS_TMDB_TOKEN: ${{ secrets.KAIROS_TMDB_TOKEN || secrets.TMDB_TOKEN }}
           KAIROS_KEYSTORE_PASSWORD: ${{ secrets.KAIROS_KEYSTORE_PASSWORD }}
           KAIROS_KEY_ALIAS: ${{ secrets.KAIROS_KEY_ALIAS }}
           KAIROS_KEY_PASSWORD: ${{ secrets.KAIROS_KEY_PASSWORD }}

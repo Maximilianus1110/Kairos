@@ -47,7 +47,8 @@ data class HeroSlide(
     val artworkUrl: String?,
     val metadataLine: String,
     val inWatchlist: Boolean,
-    val hasResume: Boolean = false
+    val hasResume: Boolean = false,
+    val logoUrl: String? = null
 )
 
 /**
@@ -153,12 +154,14 @@ private fun HeroCard(
                 .padding(KairosSpacing.Md),
             verticalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
         ) {
-            Text(
-                text = slide.title,
-                style = KairosTextStyles.Hero,
-                color = KairosColors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            MobileTitleOrLogo(
+                title = slide.title,
+                logoUrl = slide.logoUrl,
+                modifier = Modifier.fillMaxWidth(),
+                maxLogoWidth = 260.dp,
+                maxLogoHeight = 68.dp,
+                textStyle = KairosTextStyles.Hero,
+                maxLines = 2
             )
 
             if (slide.metadataLine.isNotBlank()) {

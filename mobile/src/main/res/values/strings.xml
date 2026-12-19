@@ -117,15 +117,53 @@
     <!-- Bibliothek -->
     <string name="library_title">Bibliothek</string>
     <string name="library_tab_watchlist">Meine Liste</string>
+    <string name="library_tab_downloads">Downloads</string>
     <string name="library_tab_history">Verlauf</string>
     <string name="library_grid_toggle">Ansicht umschalten</string>
     <string name="library_watchlist_empty_title">Deine Liste ist noch leer</string>
     <string name="library_watchlist_empty_hint">Speichere Filme und Serien über das Plus-Symbol auf deiner Merkliste.</string>
     <string name="library_watchlist_empty_action">Inhalte entdecken</string>
+    <string name="library_downloads_empty_title">Noch keine Downloads</string>
+    <string name="library_downloads_empty_hint">Lade Filme oder Episoden auf der Detailseite herunter, um sie ohne Internetverbindung anzusehen.</string>
+    <string name="library_downloads_empty_action">Inhalte entdecken</string>
     <string name="library_history_empty_title">Noch kein Verlauf vorhanden</string>
     <string name="library_history_empty_hint">Gestartete Filme und Episoden erscheinen automatisch hier zum Weiterschauen.</string>
     <string name="library_history_remove">Aus Verlauf entfernen</string>
     <string name="library_history_resume">Fortsetzen</string>
+
+    <!-- Offline-Downloads -->
+    <string name="download_channel_name">Downloads</string>
+    <string name="download_channel_desc">Fortschritt und Status für Offline-Downloads</string>
+    <string name="download_status_queued">In Warteschlange</string>
+    <string name="download_status_downloading">Wird heruntergeladen</string>
+    <string name="download_status_downloading_percent">Lädt %1$d %%</string>
+    <string name="download_status_paused">Pausiert</string>
+    <string name="download_status_completed">Offline bereit</string>
+    <string name="download_status_failed">Fehlgeschlagen</string>
+    <string name="download_status_removing">Wird entfernt</string>
+    <string name="download_status_resolving">Quelle wird gesucht…</string>
+    <string name="download_action_start">Herunterladen</string>
+    <string name="download_action_pause">Pausieren</string>
+    <string name="download_action_resume">Fortsetzen</string>
+    <string name="download_action_retry">Wiederholen</string>
+    <string name="download_action_play_offline">Offline abspielen</string>
+    <string name="download_action_delete">Download löschen</string>
+    <string name="download_action_delete_all">Alle Downloads löschen</string>
+    <string name="download_action_cancel">Download abbrechen</string>
+    <string name="download_error_no_source">Keine geeignete Quelle für den Download gefunden.</string>
+    <string name="download_storage_title">Offline-Speicher</string>
+    <string name="download_storage_used">%1$s belegt</string>
+    <string name="download_storage_available">%1$s frei</string>
+    <string name="download_storage_summary_format">%1$s belegt · %2$s frei</string>
+    <string name="download_storage_count_single">1 Download</string>
+    <string name="download_storage_count_plural">%1$d Downloads</string>
+    <string name="download_storage_active_count">%1$d aktiv</string>
+    <string name="download_size_progress_format">%1$s / %2$s</string>
+    <string name="download_delete_confirm_title">Download löschen?</string>
+    <string name="download_delete_confirm_message">„%1$s“ wird vom Gerät entfernt und kann anschließend nur noch mit Internetverbindung abgespielt werden.</string>
+    <string name="download_delete_all_confirm_title">Alle Downloads löschen?</string>
+    <string name="download_delete_all_confirm_message">Alle heruntergeladenen Filme und Episoden (%1$s) werden dauerhaft von diesem Gerät entfernt.</string>
+    <string name="download_delete_confirm_action">Löschen</string>
 
     <!-- Profil & Einstellungen -->
     <string name="profile_title">Profil</string>
@@ -140,6 +178,12 @@
     <string name="profile_source_mode_title">Quellenauswahl vor dem Start</string>
     <string name="profile_source_mode_auto">Direkt starten (empfohlen)</string>
     <string name="profile_source_mode_ask">Immer zuerst Quelle wählen</string>
+    <string name="profile_group_storage">Speicher &amp; Downloads</string>
+    <string name="profile_storage_downloads_title">Offline-Downloads</string>
+    <string name="profile_storage_empty">Keine Offline-Downloads gespeichert</string>
+    <string name="profile_storage_summary">%1$d gespeichert · %2$s belegt</string>
+    <string name="profile_storage_free">Verfügbarer Gerätespeicher: %1$s</string>
+    <string name="profile_storage_clear_all">Alle Downloads löschen</string>
     <string name="profile_group_sync">Synchronisation &amp; Katalog</string>
     <string name="profile_trakt_title">Trakt-Synchronisation</string>
     <string name="profile_trakt_connect">Trakt verbinden</string>
@@ -154,7 +198,7 @@
     <string name="profile_dns_subtitle">Verschlüsseltes DNS (DoH) für Suche und Videoplayer</string>
     <string name="profile_tmdb_title">TMDB API Read Access Token</string>
     <string name="profile_tmdb_configured">Hinterlegt (verschlüsselt)</string>
-    <string name="profile_tmdb_dev_default">Entwicklungs-Standard aktiv</string>
+    <string name="profile_tmdb_dev_default">Mitgelieferter TMDB-Token aktiv</string>
     <string name="profile_tmdb_missing">Nicht eingerichtet</string>
     <string name="profile_tmdb_change">Ändern</string>
     <string name="profile_group_provider_accounts">Anbieter-Logins</string>
@@ -189,6 +233,17 @@
     <string name="player_cast">An Fernseher senden</string>
     <string name="player_next_episode">Nächste Episode</string>
     <string name="player_next_countdown">Nächste Episode in %1$d Sek.</string>
+    <string name="player_up_next_label">Nächste Episode</string>
+    <string name="player_up_next_new_season">Neue Staffel</string>
+    <string name="player_up_next_play_now">Jetzt abspielen</string>
+    <string name="player_up_next_cancel">Abbrechen</string>
+    <string name="player_up_next_countdown">Startet in %1$d Sek.</string>
+    <string name="player_up_next_ready">Sofort bereit</string>
+    <string name="player_up_next_preparing">Wird vorbereitet …</string>
+    <string name="player_night_mode_badge">Nachtmodus</string>
+    <string name="player_night_mode_enabled">Nachtmodus aktiviert</string>
+    <string name="player_night_mode_disabled">Nachtmodus deaktiviert</string>
+    <string name="player_offline_badge">Offline</string>
     <string name="player_buffering">Wird gepuffert…</string>
     <string name="player_error_no_source">Keine abspielbare Quelle gefunden.</string>
     <string name="player_brightness">Helligkeit</string>

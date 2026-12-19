@@ -33,7 +33,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
@@ -64,12 +67,14 @@ internal fun KairosPlayer(
     segments: List<PlaybackSegment> = emptyList(),
     episodes: List<PlaybackEpisode> = emptyList(),
     hasNext: Boolean = false,
+    upNextInfo: UpNextEpisodeInfo? = null,
     autoPlayNext: Boolean = true,
     nightModeEnabled: Boolean = false,
     playbackSpeed: Float = 1.0f,
     notice: String? = null,
     onNightModeChanged: (Boolean) -> Unit = {},
     onPlaybackSpeedChanged: (Float) -> Unit = {},
+    onPrepareNextEpisode: () -> Unit = {},
     onProgress: (PlaybackEvent, PlaybackProgress) -> Unit = { _, _ -> },
     onNext: () -> Unit = {},
     onEpisode: (String) -> Unit = {},
@@ -81,10 +86,23 @@ internal fun KairosPlayer(
     val currentSources by rememberUpdatedState(sources)
     val progressCallback by rememberUpdatedState(onProgress)
     val nextCallback by rememberUpdatedState(onNext)
+    val prepareNextCallback by rememberUpdatedState(onPrepareNextEpisode)
     var currentSpeed by remember { mutableFloatStateOf(playbackSpeed.coerceIn(0.5f, 2.0f)) }
 
-    val player = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
+    val nightModeProcessor = remember { NightModeAudioProcessor(initialEnabled = nightModeEnabled) }
+    val player = remember(context, nightModeProcessor) {
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(nightModeProcessor))
+                .build()
+        }
+        ExoPlayer.Builder(context, renderersFactory).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_NETWORK)
@@ -108,15 +126,19 @@ internal fun KairosPlayer(
     var ended by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
-    var audioSessionId by remember { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
     var nightModeRequested by remember { mutableStateOf(nightModeEnabled) }
-    var nightModeStatus by remember { mutableStateOf(NightModeStatus.OFF) }
+    val nightModeStatus = if (nightModeRequested) NightModeStatus.ACTIVE else NightModeStatus.OFF
+    var hudNotice by remember { mutableStateOf<String?>(null) }
+    var hudNoticeTick by remember { mutableIntStateOf(0) }
     var controlsVisible by remember { mutableStateOf(true) }
     var openOnTimeline by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf<PlayerMenu?>(null) }
-    var countdown by remember { mutableIntStateOf(0) }
-    var autoNextCancelled by remember { mutableStateOf(false) }
+    var upNextDismissed by remember { mutableStateOf(false) }
+    var upNextCountdownSec by remember { mutableIntStateOf(0) }
+    var upNextCountdownTotalSec by remember { mutableIntStateOf(15) }
+    var nextTriggered by remember { mutableStateOf(false) }
+    var preloadTriggered by remember { mutableStateOf(false) }
     // Spulen auf der Zeitleiste wird erst gesammelt und nach kurzer Pause (oder OK) angewendet,
     // damit nicht jeder Tastendruck einen eigenen Seek mit Nachladen auslöst.
     var scrubMs by remember { mutableStateOf<Long?>(null) }
@@ -126,6 +148,16 @@ internal fun KairosPlayer(
 
     fun showControls() {
         controlsVisible = true
+        interaction++
+    }
+
+    fun toggleNightMode() {
+        val next = !nightModeRequested
+        nightModeRequested = next
+        nightModeProcessor.enabled = next
+        onNightModeChanged(next)
+        hudNotice = if (next) "Nachtmodus aktiviert" else "Nachtmodus deaktiviert"
+        hudNoticeTick++
         interaction++
     }
 
@@ -139,8 +171,9 @@ internal fun KairosPlayer(
         ended = false
         error = null
         tracks = Tracks.EMPTY
-        countdown = 0
-        autoNextCancelled = false
+        upNextDismissed = false
+        upNextCountdownSec = 0
+        nextTriggered = false
         scrubMs = null
         val uri = Uri.parse(source.url)
         val http = OkHttpDataSource.Factory(KairosNetworkConfig.mediaClient)
@@ -160,7 +193,16 @@ internal fun KairosPlayer(
         player.prepare()
     }
 
-    LaunchedEffect(nightModeEnabled) { nightModeRequested = nightModeEnabled }
+    LaunchedEffect(nightModeEnabled) {
+        nightModeRequested = nightModeEnabled
+        nightModeProcessor.enabled = nightModeEnabled
+    }
+    LaunchedEffect(hudNoticeTick) {
+        if (hudNotice != null) {
+            delay(2_400L)
+            hudNotice = null
+        }
+    }
     LaunchedEffect(playbackSpeed) {
         val clamped = playbackSpeed.coerceIn(0.5f, 2.0f)
         currentSpeed = clamped
@@ -236,7 +278,6 @@ internal fun KairosPlayer(
             }
 
             override fun onTracksChanged(value: Tracks) { tracks = value }
-            override fun onAudioSessionIdChanged(value: Int) { audioSessionId = value }
 
             override fun onPlayerError(failure: PlaybackException) {
                 val lastPosition = if (ready) player.currentPosition.coerceAtLeast(0L) else requestedPositionMs
@@ -251,7 +292,6 @@ internal fun KairosPlayer(
             }
         }
         player.addListener(listener)
-        audioSessionId = player.audioSessionId
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) player.pause()
@@ -290,14 +330,37 @@ internal fun KairosPlayer(
         }
     }
 
-    DisposableEffect(nightModeRequested, audioSessionId) {
-        val effect = if (nightModeRequested) nightModeEffect(audioSessionId) else null
-        nightModeStatus = when {
-            !nightModeRequested -> NightModeStatus.OFF
-            effect != null -> NightModeStatus.ACTIVE
-            else -> NightModeStatus.UNAVAILABLE
+    val upNextTriggerMs = remember(segments, durationMs) {
+        resolveUpNextTriggerMs(segments, durationMs)
+    }
+    val inCreditsWindow = upNextTriggerMs != null && durationMs > 0L && positionMs >= upNextTriggerMs
+    val inUpNextWindow = ended || inCreditsWindow
+    val showUpNext = hasNext && upNextInfo != null && !upNextDismissed && error == null && inUpNextWindow
+
+    // Hintergrundvorbereitung für die nächste Folge genau einmal pro Sitzung starten, sobald der
+    // Preload-Schwellenwert (70 % / 180 s vor Ende / 90 s vor Abspann) oder UpNext erreicht wird.
+    LaunchedEffect(hasNext, ready, ended, inCreditsWindow, positionMs / 2_000L, durationMs, upNextTriggerMs) {
+        if (!preloadTriggered && hasNext && ready && (
+                ended ||
+                    inCreditsWindow ||
+                    shouldStartNextEpisodePreload(positionMs, durationMs, upNextTriggerMs)
+                )
+        ) {
+            preloadTriggered = true
+            prepareNextCallback()
         }
-        onDispose { effect?.release() }
+    }
+
+    fun playNext() {
+        if (nextTriggered) return
+        nextTriggered = true
+        upNextCountdownSec = 0
+        if (ready && durationMs > 0L) {
+            val currentPos = player.currentPosition.coerceAtLeast(0L)
+            positionMs = currentPos
+            progressCallback(PlaybackEvent.PROGRESS, PlaybackProgress(currentPos, durationMs))
+        }
+        nextCallback()
     }
 
     LaunchedEffect(controlsVisible, interaction, playing, ended, error, menu) {
@@ -313,21 +376,45 @@ internal fun KairosPlayer(
             videoFocus.focusSafely()
         }
     }
-    LaunchedEffect(ended, hasNext, autoPlayNext, autoNextCancelled) {
-        if (ended && hasNext && autoPlayNext && !autoNextCancelled) {
-            for (seconds in 15 downTo 1) {
-                countdown = seconds
-                delay(1_000)
+
+    val playingState by rememberUpdatedState(playing)
+    val endedState by rememberUpdatedState(ended)
+    val menuOpenState by rememberUpdatedState(menu != null)
+    val scrubbingState by rememberUpdatedState(scrubMs != null)
+
+    LaunchedEffect(showUpNext, autoPlayNext) {
+        if (!showUpNext || !autoPlayNext) {
+            upNextCountdownSec = 0
+            return@LaunchedEffect
+        }
+        val remainingSec = if (!endedState && durationMs > positionMs) {
+            ((durationMs - positionMs) / 1_000L).toInt()
+        } else {
+            15
+        }
+        val initialSeconds = if (!endedState && remainingSec > 5) {
+            minOf(15, remainingSec).coerceAtLeast(8)
+        } else {
+            15
+        }
+        upNextCountdownTotalSec = initialSeconds
+        var remaining = initialSeconds
+        upNextCountdownSec = remaining
+        while (remaining > 0) {
+            delay(1_000L)
+            if ((playingState || endedState) && !menuOpenState && !scrubbingState) {
+                remaining--
+                upNextCountdownSec = remaining
             }
-            countdown = 0
-            nextCallback()
-        } else countdown = 0
+        }
+        playNext()
     }
 
     BackHandler {
         when {
             menu != null -> menu = null
             scrubMs != null -> scrubMs = null
+            showUpNext -> upNextDismissed = true
             else -> onClose()
         }
     }
@@ -337,6 +424,14 @@ internal fun KairosPlayer(
         val target = position.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
         player.seekTo(target)
         positionMs = target
+        if (ended && durationMs > 0L && target < durationMs - 1_000L) {
+            ended = false
+        }
+        if (upNextTriggerMs != null && target < upNextTriggerMs) {
+            upNextDismissed = false
+            upNextCountdownSec = 0
+            nextTriggered = false
+        }
     }
 
     fun seekBy(deltaMs: Long) = seekTo(player.currentPosition + deltaMs)
@@ -378,11 +473,6 @@ internal fun KairosPlayer(
         }
     }
 
-    fun playNext() {
-        autoNextCancelled = true
-        onNext()
-    }
-
     val keepAwake = (playing || buffering) && !ended && error == null
     DisposableEffect(activity, view, keepAwake) {
         view.keepScreenOn = keepAwake
@@ -409,9 +499,14 @@ internal fun KairosPlayer(
             }
             val wasHidden = !controlsVisible
             val okKey = key.key == Key.DirectionCenter || key.key == Key.Enter || key.key == Key.NumPadEnter
+            // Ist UpNext eingeblendet und die Steuerung ausgeblendet, startet OK direkt die nächste Folge.
+            if (wasHidden && okKey && showUpNext) {
+                if (key.nativeKeyEvent.repeatCount == 0) playNext()
+                return@onPreviewKeyEvent true
+            }
             // Wie bei Netflix: Ist „Intro überspringen“ eingeblendet, löst OK es direkt aus.
             if (wasHidden && okKey && segment != null) {
-                if (key.nativeKeyEvent.repeatCount == 0) seekTo(segment.endMs)
+                if (key.nativeKeyEvent.repeatCount == 0) segment.endMs?.let(::seekTo)
                 return@onPreviewKeyEvent true
             }
             val repeat = key.nativeKeyEvent.repeatCount
@@ -467,12 +562,16 @@ internal fun KairosPlayer(
             loading = buffering && !ended && error == null && sources.isNotEmpty(),
             error = error ?: if (sources.isEmpty()) "Keine abspielbare Quelle gefunden." else null,
             notice = notice,
+            hudNotice = hudNotice,
             ended = ended,
             visible = controlsVisible,
             openOnTimeline = openOnTimeline,
             hasNext = hasNext,
             hasEpisodes = episodes.isNotEmpty(),
-            countdown = countdown,
+            upNextInfo = upNextInfo,
+            showUpNext = showUpNext,
+            upNextCountdownSec = upNextCountdownSec,
+            upNextCountdownTotalSec = upNextCountdownTotalSec,
             segment = segment,
             nightMode = nightModeStatus,
             playbackSpeed = currentSpeed,
@@ -483,13 +582,13 @@ internal fun KairosPlayer(
             onSeekTo = ::seekTo,
             onCommitScrub = ::commitScrub,
             onTimelineFocus = { timelineFocused = it },
-            onSkip = { segment?.let { seekTo(it.endMs) } },
+            onSkip = { segment?.endMs?.let(::seekTo) },
             onMenu = {
-                if (ended) autoNextCancelled = true
                 menu = it
                 showControls()
             },
-            onCancelNext = { autoNextCancelled = true },
+            onToggleNightMode = ::toggleNightMode,
+            onDismissUpNext = { upNextDismissed = true },
             onNext = ::playNext,
         )
         menu?.let { selectedMenu ->
@@ -513,17 +612,10 @@ internal fun KairosPlayer(
                         dismiss = false,
                     ) { menu = PlayerMenu.SPEED },
                     PlayerOption(
-                        "Nachtmodus · " + when (nightModeStatus) {
-                            NightModeStatus.ACTIVE -> "An"
-                            NightModeStatus.OFF -> "Aus"
-                            NightModeStatus.UNAVAILABLE -> "Nicht verfügbar"
-                        },
+                        "Nachtmodus · " + if (nightModeStatus == NightModeStatus.ACTIVE) "An" else "Aus",
                         nightModeStatus == NightModeStatus.ACTIVE,
                         dismiss = false,
-                    ) {
-                        nightModeRequested = !nightModeRequested
-                        onNightModeChanged(nightModeRequested)
-                    },
+                    ) { toggleNightMode() },
                 )
                 PlayerMenu.SPEED -> TV_SPEED_PRESETS.map { (speed, label) ->
                     PlayerOption(label, kotlin.math.abs(currentSpeed - speed) < 0.01f) {

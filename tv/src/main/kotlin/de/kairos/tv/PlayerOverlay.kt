@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -13,6 +14,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -87,12 +90,16 @@ internal fun PlayerOverlay(
     loading: Boolean,
     error: String?,
     notice: String?,
+    hudNotice: String? = null,
     ended: Boolean,
     visible: Boolean,
     openOnTimeline: Boolean,
     hasNext: Boolean,
     hasEpisodes: Boolean,
-    countdown: Int,
+    upNextInfo: UpNextEpisodeInfo? = null,
+    showUpNext: Boolean = false,
+    upNextCountdownSec: Int = 0,
+    upNextCountdownTotalSec: Int = 15,
     segment: PlaybackSegment?,
     nightMode: NightModeStatus,
     playbackSpeed: Float,
@@ -105,12 +112,14 @@ internal fun PlayerOverlay(
     onTimelineFocus: (Boolean) -> Unit,
     onSkip: () -> Unit,
     onMenu: (PlayerMenu) -> Unit,
-    onCancelNext: () -> Unit,
+    onToggleNightMode: () -> Unit,
+    onDismissUpNext: () -> Unit,
     onNext: () -> Unit,
 ) {
     val timeline = remember { FocusRequester() }
     val speedChanged = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.01f
     val speedText = formatSpeedLabel(playbackSpeed)
+    val nightModeActive = nightMode == NightModeStatus.ACTIVE
     val currentClock = rememberLiveClock()
     val finishClock = remember(positionMs / 15_000L, durationMs, playbackSpeed) {
         if (durationMs > positionMs && durationMs > 0L) {
@@ -141,7 +150,7 @@ internal fun PlayerOverlay(
         }
         if (hasNext) add(OsdAction("next", "Nächste Folge", TvSymbol.NEXT, run = onNext))
     }
-    // Rechte Gruppe: Optionen (wie in der Vorlage: Untertitel · Qualität · Einstellungen).
+    // Rechte Gruppe: Optionen inkl. direktem Nachtmodus-Schnellschalter.
     val optionActions = buildList {
         if (hasEpisodes) add(OsdAction("episodes", "Episoden", TvSymbol.EPISODES) { onMenu(PlayerMenu.EPISODES) })
         add(OsdAction("sources", "Quellen", TvSymbol.SOURCES) { onMenu(PlayerMenu.SOURCES) })
@@ -149,8 +158,17 @@ internal fun PlayerOverlay(
         add(OsdAction("subtitles", "Untertitel", TvSymbol.SUBTITLES) { onMenu(PlayerMenu.SUBTITLES) })
         add(
             OsdAction(
+                id = "nightmode",
+                label = if (nightModeActive) "Nachtmodus · An" else "Nachtmodus · Aus",
+                symbol = TvSymbol.MOON,
+                active = nightModeActive,
+                run = onToggleNightMode,
+            )
+        )
+        add(
+            OsdAction(
                 "settings", "Einstellungen", TvSymbol.SETTINGS,
-                active = speedChanged || nightMode == NightModeStatus.ACTIVE,
+                active = speedChanged,
             ) { onMenu(PlayerMenu.SETTINGS) }
         )
     }
@@ -159,21 +177,31 @@ internal fun PlayerOverlay(
     val requesters = remember(ids) { ids.associateWith { FocusRequester() } }
     val primary = requesters.getValue("play")
     val skipFocus = remember { FocusRequester() }
+    val upNextPlayFocus = remember { FocusRequester() }
+    val upNextDismissFocus = remember { FocusRequester() }
     var focusedId by remember { mutableStateOf("play") }
     var lastButtonId by remember { mutableStateOf("play") }
     val showCallback by rememberUpdatedState(onShowControls)
-    val cancelAuto = countdown > 0
-    val hasQuickAction = (segment != null && !ended) || cancelAuto
+    val hasUpNextCard = showUpNext && upNextInfo != null
+    val hasSkipAction = segment != null && !ended && !hasUpNextCard
+    val aboveTimelineFocus = when {
+        hasUpNextCard -> upNextPlayFocus
+        hasSkipAction -> skipFocus
+        else -> null
+    }
     val lastButton = requesters[lastButtonId] ?: primary
 
-    LaunchedEffect(visible, menu, ended) {
+    LaunchedEffect(visible, menu, ended, hasUpNextCard) {
         if (!visible) {
             focusedId = "play"
             lastButtonId = "play"
         } else if (menu == null) {
             val target = when {
+                ended && hasUpNextCard -> upNextPlayFocus
                 (openOnTimeline || focusedId == "timeline") && durationMs > 0L -> timeline
-                focusedId == "quick" && hasQuickAction -> skipFocus
+                focusedId == "upnext_play" && hasUpNextCard -> upNextPlayFocus
+                focusedId == "upnext_dismiss" && hasUpNextCard -> upNextDismissFocus
+                focusedId == "quick" && hasSkipAction -> skipFocus
                 else -> requesters[focusedId] ?: primary
             }
             withFrameNanos { }
@@ -189,7 +217,44 @@ internal fun PlayerOverlay(
             LoadingRing(Modifier.align(Alignment.Center))
         }
 
-        if (!visible && segment != null) {
+        // Flüchtiger HUD-Statushinweis (z. B. „Nachtmodus aktiviert“ / „Nachtmodus deaktiviert“).
+        AnimatedVisibility(
+            visible = !hudNotice.isNullOrBlank(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 28.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 },
+            exit = fadeOut(tween(220)) + slideOutVertically(tween(200)) { -it / 2 },
+        ) {
+            val text = hudNotice.orEmpty()
+            val isNightHud = text.contains("Nachtmodus", ignoreCase = true)
+            Row(
+                Modifier
+                    .shadow(20.dp, RoundedCornerShape(999.dp), ambientColor = tvPrimary, spotColor = tvPrimaryLight)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(tvSurface.copy(alpha = 0.92f))
+                    .border(
+                        width = 1.dp,
+                        color = if (isNightHud && nightModeActive) tvPrimaryLight.copy(alpha = 0.72f) else tvBorderLight,
+                        shape = RoundedCornerShape(999.dp)
+                    )
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (isNightHud) {
+                    ArcticIcon(
+                        TvSymbol.MOON,
+                        color = if (nightModeActive) tvPrimaryLight else tvSubtle,
+                        size = 15,
+                    )
+                }
+                TvLabel(text, 15, color = tvText, weight = FontWeight.Bold)
+            }
+        }
+
+        // Skip-Pille (Intro / Rückblick) bei ausgeblendeter Steuerung.
+        if (!visible && segment != null && !hasUpNextCard) {
             Row(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -207,6 +272,33 @@ internal fun PlayerOverlay(
                 TvLabel(segment.label, 14, color = tvText, weight = FontWeight.Bold)
             }
         }
+
+        // UpNext-Karte bei ausgeblendeter Steuerung (schwebend unten rechts mit [OK]-Direktstart).
+        AnimatedVisibility(
+            visible = !visible && hasUpNextCard,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(30.dp),
+            enter = fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 4 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 4 },
+        ) {
+            upNextInfo?.let { info ->
+                UpNextCard(
+                    info = info,
+                    countdownSec = upNextCountdownSec,
+                    countdownTotalSec = upNextCountdownTotalSec,
+                    countdownPaused = upNextCountdownSec > 0 && !playing && !ended,
+                    interactive = false,
+                    playFocusRequester = upNextPlayFocus,
+                    dismissFocusRequester = upNextDismissFocus,
+                    downFocusRequester = null,
+                    onFocusId = {},
+                    onPlayNow = onNext,
+                    onDismiss = onDismissUpNext,
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.fillMaxSize(),
@@ -229,7 +321,7 @@ internal fun PlayerOverlay(
                         val topSub = listOfNotNull(
                             source?.takeIf(String::isNotBlank),
                             if (speedChanged) "Tempo $speedText" else null,
-                            if (nightMode == NightModeStatus.ACTIVE) "Nachtmodus" else null,
+                            if (nightModeActive) "Nachtmodus" else null,
                         ).joinToString("  ·  ")
                         if (topSub.isNotBlank()) {
                             TvLabel(topSub, 14, Modifier.padding(top = 4.dp), color = tvMuted)
@@ -265,7 +357,7 @@ internal fun PlayerOverlay(
                     CenterPlayBadge()
                 }
 
-                // Untere Kino-Leiste: Zeitleiste über voller Breite, darunter die Steuerleiste.
+                // Untere Kino-Leiste: UpNext / Skip, Status, Zeitleiste über voller Breite, darunter die Steuerleiste.
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -274,22 +366,40 @@ internal fun PlayerOverlay(
                         .padding(start = 38.dp, top = 48.dp, end = 38.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (hasQuickAction) {
-                        val label = if (cancelAuto) "Autoplay abbrechen · $countdown s" else segment!!.label
+                    if (showUpNext && upNextInfo != null) {
+                        Box(Modifier.align(Alignment.End).padding(bottom = 4.dp)) {
+                            UpNextCard(
+                                info = upNextInfo,
+                                countdownSec = upNextCountdownSec,
+                                countdownTotalSec = upNextCountdownTotalSec,
+                                countdownPaused = upNextCountdownSec > 0 && !playing && !ended,
+                                interactive = true,
+                                playFocusRequester = upNextPlayFocus,
+                                dismissFocusRequester = upNextDismissFocus,
+                                downFocusRequester = if (durationMs > 0L) timeline else lastButton,
+                                onFocusId = { id ->
+                                    focusedId = id
+                                    onShowControls()
+                                },
+                                onPlayNow = onNext,
+                                onDismiss = onDismissUpNext,
+                            )
+                        }
+                    } else if (hasSkipAction) {
                         TvButton(
-                            text = label,
+                            text = segment!!.label,
                             modifier = Modifier
                                 .align(Alignment.End)
                                 .focusRequester(skipFocus)
-                                .focusProperties { down = if (durationMs > 0) timeline else lastButton },
-                            primary = !cancelAuto,
-                            symbol = if (cancelAuto) TvSymbol.CLOSE else TvSymbol.NEXT,
+                                .focusProperties { down = if (durationMs > 0L) timeline else lastButton },
+                            primary = true,
+                            symbol = TvSymbol.NEXT,
                             onFocus = { if (it) focusedId = "quick" },
-                            onClick = if (cancelAuto) onCancelNext else onSkip
+                            onClick = onSkip
                         )
                     }
                     val status = error ?: notice?.takeIf(String::isNotBlank) ?: when {
-                        ended -> if (cancelAuto) "Nächste Folge startet gleich …" else "Wiedergabe beendet"
+                        ended && !hasUpNextCard -> "Wiedergabe beendet"
                         loading -> "Stream wird geladen …"
                         else -> null
                     }
@@ -303,7 +413,7 @@ internal fun PlayerOverlay(
                             scrub = scrubMs,
                             focusRequester = timeline,
                             down = lastButton,
-                            up = skipFocus.takeIf { hasQuickAction },
+                            up = aboveTimelineFocus,
                             onInteraction = onShowControls,
                             onFocus = { focused ->
                                 if (focused) focusedId = "timeline"
@@ -329,7 +439,7 @@ internal fun PlayerOverlay(
                                     right = rightKey?.let(requesters::getValue) ?: FocusRequester.Cancel
                                     up = when {
                                         durationMs > 0L -> timeline
-                                        hasQuickAction -> skipFocus
+                                        aboveTimelineFocus != null -> aboveTimelineFocus
                                         else -> FocusRequester.Cancel
                                     }
                                     down = FocusRequester.Cancel
@@ -362,6 +472,231 @@ internal fun PlayerOverlay(
                             optionActions.forEach { ActionButton(it) }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpNextCard(
+    info: UpNextEpisodeInfo,
+    countdownSec: Int,
+    countdownTotalSec: Int,
+    countdownPaused: Boolean,
+    interactive: Boolean,
+    playFocusRequester: FocusRequester,
+    dismissFocusRequester: FocusRequester,
+    downFocusRequester: FocusRequester?,
+    onFocusId: (String) -> Unit,
+    onPlayNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    val accentBorder = if (info.isSeasonTransition) tvPrimaryLight.copy(alpha = 0.72f) else tvPrimary.copy(alpha = 0.58f)
+    Column(
+        Modifier
+            .width(452.dp)
+            .shadow(28.dp, cardShape, ambientColor = tvPrimary, spotColor = tvPrimaryDeep)
+            .clip(cardShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        tvSurface.copy(alpha = 0.96f),
+                        tvPanel.copy(alpha = 0.94f),
+                    )
+                )
+            )
+            .border(1.2.dp, accentBorder, cardShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .width(152.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, tvBorderLight, RoundedCornerShape(12.dp))
+            ) {
+                TvArtwork(
+                    address = info.stillUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    wide = true,
+                    contentDescription = info.title,
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(tvBackground.copy(alpha = 0.82f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    TvLabel(info.episodeCode, 11, color = tvPrimaryLight, weight = FontWeight.Bold)
+                }
+            }
+
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvGlassPill(
+                        text = if (info.isSeasonTransition) "Neue Staffel" else "Nächste Episode",
+                        symbol = if (info.isSeasonTransition) TvSymbol.STAR else TvSymbol.NEXT,
+                        symbolColor = if (info.isSeasonTransition) tvWarning else tvPrimaryLight,
+                        textColor = tvText,
+                        accent = info.isSeasonTransition,
+                    )
+                }
+                TvLabel(
+                    text = "${info.episodeCode} · ${info.title}",
+                    size = 16,
+                    color = tvText,
+                    weight = FontWeight.Bold,
+                    lines = 2,
+                )
+                when (info.preloadStatus) {
+                    PreloadStatus.READY -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ArcticIcon(TvSymbol.CHECK, color = tvSuccess, size = 11)
+                        TvLabel("Sofort bereit", 12, color = tvSuccess, weight = FontWeight.Bold)
+                    }
+
+                    PreloadStatus.RESOLVING -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ArcticIcon(TvSymbol.REFRESH, color = tvPrimaryLight, size = 11)
+                        TvLabel("Wird vorbereitet …", 12, color = tvPrimaryLight, weight = FontWeight.Medium)
+                    }
+
+                    PreloadStatus.IDLE, PreloadStatus.FAILED -> Unit
+                }
+            }
+        }
+
+        if (countdownSec > 0) {
+            val total = countdownTotalSec.coerceAtLeast(1)
+            val targetProgress = (1f - countdownSec.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            val animatedProgress by animateFloatAsState(
+                targetValue = targetProgress,
+                animationSpec = tween(durationMillis = 450, easing = LinearEasing),
+                label = "upnext_countdown_progress",
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvLabel(
+                        text = if (countdownPaused) "Autoplay pausiert · $countdownSec s"
+                        else "Startet automatisch in $countdownSec s",
+                        size = 12,
+                        color = if (countdownPaused) tvWarning else tvMuted,
+                        weight = FontWeight.Medium,
+                    )
+                    TvLabel("$countdownSec s", 12, color = tvPrimaryLight, weight = FontWeight.Bold)
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(animatedProgress.coerceAtLeast(0.04f))
+                            .fillMaxHeight()
+                            .background(tvProgressGradient)
+                    )
+                }
+            }
+        }
+
+        if (interactive) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvButton(
+                    text = "Jetzt abspielen",
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(playFocusRequester)
+                        .focusProperties {
+                            left = FocusRequester.Cancel
+                            right = dismissFocusRequester
+                            up = FocusRequester.Cancel
+                            down = downFocusRequester ?: FocusRequester.Cancel
+                        },
+                    primary = true,
+                    pill = true,
+                    symbol = TvSymbol.PLAY,
+                    onFocus = { if (it) onFocusId("upnext_play") },
+                    onClick = onPlayNow,
+                )
+                TvButton(
+                    text = "Abbrechen",
+                    modifier = Modifier
+                        .focusRequester(dismissFocusRequester)
+                        .focusProperties {
+                            left = playFocusRequester
+                            right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = downFocusRequester ?: FocusRequester.Cancel
+                        },
+                    pill = true,
+                    symbol = TvSymbol.CLOSE,
+                    onFocus = { if (it) onFocusId("upnext_dismiss") },
+                    onClick = onDismiss,
+                )
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(tvPrimary.copy(alpha = 0.24f))
+                        .border(1.dp, tvPrimaryLight.copy(alpha = 0.72f), RoundedCornerShape(999.dp))
+                        .clickable(role = Role.Button, onClick = onPlayNow)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KeyHint("OK")
+                    ArcticIcon(TvSymbol.PLAY, color = tvPrimaryLight, size = 12)
+                    TvLabel("Jetzt abspielen", 13, color = tvText, weight = FontWeight.Bold)
+                }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(tvSurfaceGlass)
+                        .border(1.dp, tvBorder, RoundedCornerShape(999.dp))
+                        .clickable(role = Role.Button, onClick = onDismiss)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TvLabel("Abbrechen", 13, color = tvMuted, weight = FontWeight.Medium)
                 }
             }
         }

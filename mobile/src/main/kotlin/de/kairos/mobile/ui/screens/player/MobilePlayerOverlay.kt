@@ -1,17 +1,24 @@
 package de.kairos.mobile.ui.screens.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +44,7 @@ import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Replay10
@@ -44,9 +53,12 @@ import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -62,10 +74,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import de.kairos.mobile.R
 import de.kairos.mobile.ui.components.KairosBottomSheet
 import de.kairos.mobile.ui.components.KairosIconButton
@@ -78,6 +94,8 @@ import de.kairos.mobile.ui.theme.KairosSpacing
 import de.kairos.mobile.ui.theme.KairosTextStyles
 import de.kairos.shared.player.PlayerFormatters
 import de.kairos.tv.PlaybackSegment
+import de.kairos.tv.PreloadStatus
+import de.kairos.tv.UpNextEpisodeInfo
 import kotlin.math.abs
 
 enum class MobilePlayerSheet {
@@ -116,14 +134,19 @@ fun MobilePlayerOverlay(
     isPlaying: Boolean,
     isBuffering: Boolean,
     isCasting: Boolean,
+    isOfflinePlayback: Boolean,
     errorMessage: String?,
     controlsVisible: Boolean,
     inPipMode: Boolean,
     hasNextEpisode: Boolean,
     hasEpisodes: Boolean,
-    nextCountdownSec: Int,
+    upNextInfo: UpNextEpisodeInfo?,
+    showUpNext: Boolean,
+    upNextCountdownSec: Int,
+    upNextCountdownTotalSec: Int,
     activeSegment: PlaybackSegment?,
-    nightModeStatus: MobileNightModeStatus,
+    nightModeEnabled: Boolean,
+    nightModeFeedbackText: String?,
     playbackSpeed: Float,
     seekFeedbackText: String?,
     gestureHud: GestureHudFeedback?,
@@ -137,7 +160,7 @@ fun MobilePlayerOverlay(
     onToggleOrientation: () -> Unit,
     onEnterPip: () -> Unit,
     onNextEpisode: () -> Unit,
-    onCancelNextCountdown: () -> Unit,
+    onDismissUpNext: () -> Unit,
     onRetry: () -> Unit
 ) {
     if (inPipMode) return
@@ -164,7 +187,7 @@ fun MobilePlayerOverlay(
                         )
                     )
             ) {
-                // Obere Leiste: Zurück, Titel, Quelle, Cast, Drehen, PiP
+                // Obere Leiste: Zurück, Titel, Quelle/Status-Badges, Cast, Drehen, PiP
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -179,7 +202,10 @@ fun MobilePlayerOverlay(
                         contentDescription = stringResource(R.string.action_back),
                         onClick = onBack
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = title,
                             style = KairosTextStyles.CardTitle,
@@ -187,15 +213,40 @@ fun MobilePlayerOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val infoLine = listOfNotNull(subtitle, activeSourceLabel).joinToString(" · ")
-                        if (infoLine.isNotBlank()) {
-                            Text(
-                                text = infoLine,
-                                style = KairosTextStyles.Metadata,
-                                color = KairosColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        val infoLine = listOfNotNull(
+                            subtitle,
+                            activeSourceLabel.takeUnless { isOfflinePlayback && it.equals("Offline", ignoreCase = true) }
+                        ).joinToString(" · ")
+                        if (infoLine.isNotBlank() || isOfflinePlayback || nightModeEnabled) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isOfflinePlayback) {
+                                    PlayerTopBadge(
+                                        icon = Icons.Outlined.DownloadDone,
+                                        label = stringResource(R.string.player_offline_badge),
+                                        tint = KairosColors.Success
+                                    )
+                                }
+                                if (nightModeEnabled) {
+                                    PlayerTopBadge(
+                                        icon = Icons.Outlined.Bedtime,
+                                        label = stringResource(R.string.player_night_mode_badge),
+                                        tint = KairosColors.PrimaryLight
+                                    )
+                                }
+                                if (infoLine.isNotBlank()) {
+                                    Text(
+                                        text = infoLine,
+                                        style = KairosTextStyles.Metadata,
+                                        color = KairosColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                            }
                         }
                     }
                     KairosIconButton(
@@ -387,7 +438,7 @@ fun MobilePlayerOverlay(
                         PlayerBottomAction(
                             icon = Icons.Outlined.Bedtime,
                             label = stringResource(R.string.player_nightmode),
-                            active = nightModeStatus == MobileNightModeStatus.ACTIVE,
+                            active = nightModeEnabled,
                             onClick = onToggleNightMode
                         )
                         if (hasNextEpisode) {
@@ -411,7 +462,7 @@ fun MobilePlayerOverlay(
         }
 
         // TheIntroDB Intro / Rückblick überspringen (manuell, kein Auto-Skip)
-        if (activeSegment != null && errorMessage == null) {
+        if (activeSegment != null && errorMessage == null && !showUpNext) {
             KairosSecondaryButton(
                 text = activeSegment.label,
                 icon = Icons.Outlined.SkipNext,
@@ -424,32 +475,27 @@ fun MobilePlayerOverlay(
             )
         }
 
-        // Nächste-Episode-Countdown
-        if (nextCountdownSec > 0 && hasNextEpisode) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = KairosSpacing.Md, bottom = 136.dp)
-                    .clip(KairosShapes.Card)
-                    .background(KairosColors.SurfaceElevated.copy(alpha = 0.94f))
-                    .border(1.dp, KairosColors.Primary, KairosShapes.Card)
-                    .padding(KairosSpacing.Sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm)
-            ) {
-                Text(
-                    text = stringResource(R.string.player_next_countdown, nextCountdownSec),
-                    style = KairosTextStyles.Metadata,
-                    color = KairosColors.TextPrimary
+        // UpNext-Karte bei Abspann / Outro / Episodenende (Landscape & Portrait ohne Seekbar-Überdeckung)
+        AnimatedVisibility(
+            visible = showUpNext && upNextInfo != null && errorMessage == null,
+            enter = fadeIn(animationSpec = tween(220)) + slideInVertically(animationSpec = tween(220)) { it / 4 },
+            exit = fadeOut(animationSpec = tween(180)) + slideOutVertically(animationSpec = tween(180)) { it / 4 },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(
+                    start = KairosSpacing.Md,
+                    end = KairosSpacing.Md,
+                    bottom = if (controlsVisible) 144.dp else KairosSpacing.Lg
                 )
-                KairosSecondaryButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = onCancelNextCountdown
-                )
-                KairosPrimaryButton(
-                    text = stringResource(R.string.player_next_episode),
-                    onClick = onNextEpisode
+        ) {
+            upNextInfo?.let { info ->
+                UpNextGlassCard(
+                    info = info,
+                    countdownSec = upNextCountdownSec,
+                    countdownTotalSec = upNextCountdownTotalSec,
+                    onPlayNow = onNextEpisode,
+                    onCancel = onDismissUpNext
                 )
             }
         }
@@ -466,6 +512,44 @@ fun MobilePlayerOverlay(
                 Text(
                     text = seekFeedbackText,
                     style = KairosTextStyles.SectionTitle,
+                    color = KairosColors.TextPrimary
+                )
+            }
+        }
+
+        // Kurzes HUD-Feedback beim Umschalten des Nachtmodus
+        AnimatedVisibility(
+            visible = !nightModeFeedbackText.isNullOrBlank() && gestureHud == null,
+            enter = fadeIn(animationSpec = tween(150)),
+            exit = fadeOut(animationSpec = tween(200)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+        ) {
+            val feedbackText = nightModeFeedbackText.orEmpty()
+            Row(
+                modifier = Modifier
+                    .clip(KairosShapes.Chip)
+                    .background(KairosColors.SurfaceElevated.copy(alpha = 0.92f))
+                    .border(
+                        1.dp,
+                        if (nightModeEnabled) KairosColors.PrimaryLight.copy(alpha = 0.7f) else KairosColors.Border,
+                        KairosShapes.Chip
+                    )
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Bedtime,
+                    contentDescription = null,
+                    tint = if (nightModeEnabled) KairosColors.PrimaryLight else KairosColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = feedbackText,
+                    style = KairosTextStyles.Button,
                     color = KairosColors.TextPrimary
                 )
             }
@@ -501,6 +585,273 @@ fun MobilePlayerOverlay(
                     text = "${gestureHud.percent} %",
                     style = KairosTextStyles.Button,
                     color = KairosColors.TextPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTopBadge(
+    icon: ImageVector,
+    label: String,
+    tint: Color
+) {
+    Row(
+        modifier = Modifier
+            .clip(KairosShapes.Chip)
+            .background(tint.copy(alpha = 0.16f))
+            .border(1.dp, tint.copy(alpha = 0.55f), KairosShapes.Chip)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = label,
+            style = KairosTextStyles.Navigation,
+            color = tint,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun UpNextGlassCard(
+    info: UpNextEpisodeInfo,
+    countdownSec: Int,
+    countdownTotalSec: Int,
+    onPlayNow: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val context = LocalContext.current
+    val isCountingDown = countdownSec > 0 && countdownTotalSec > 0
+    val targetProgress = if (isCountingDown) {
+        ((countdownTotalSec - countdownSec).toFloat() / countdownTotalSec.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 320),
+        label = "upNextCountdownProgress"
+    )
+    val cardBorderColor = if (info.isSeasonTransition) {
+        KairosColors.PrimaryLight.copy(alpha = 0.65f)
+    } else {
+        KairosColors.Border
+    }
+
+    Column(
+        modifier = Modifier
+            .widthIn(max = 390.dp)
+            .fillMaxWidth()
+            .clip(KairosShapes.Hero)
+            .background(KairosColors.SurfaceElevated.copy(alpha = 0.94f))
+            .border(1.dp, cardBorderColor, KairosShapes.Hero)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(KairosSpacing.Sm),
+        verticalArrangement = Arrangement.spacedBy(KairosSpacing.Xs)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 16:9 Episoden-Vorschaubild
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(KairosShapes.Poster)
+                    .background(KairosColors.Surface)
+                    .border(1.dp, KairosColors.Border.copy(alpha = 0.7f), KairosShapes.Poster),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!info.stillUrl.isNullOrBlank()) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(info.stillUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = info.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        error = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(KairosColors.Surface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    tint = KairosColors.TextMuted,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = KairosColors.TextMuted,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (info.isSeasonTransition) {
+                        Text(
+                            text = stringResource(R.string.player_up_next_new_season),
+                            style = KairosTextStyles.Navigation.copy(fontWeight = FontWeight.SemiBold),
+                            color = KairosColors.PrimaryLight,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(KairosShapes.Chip)
+                                .background(KairosColors.Primary.copy(alpha = 0.22f))
+                                .border(1.dp, KairosColors.PrimaryLight.copy(alpha = 0.6f), KairosShapes.Chip)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.player_up_next_label),
+                            style = KairosTextStyles.Navigation.copy(fontWeight = FontWeight.Medium),
+                            color = KairosColors.TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+
+                    when (info.preloadStatus) {
+                        PreloadStatus.READY -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(KairosColors.Success)
+                                )
+                                Text(
+                                    text = stringResource(R.string.player_up_next_ready),
+                                    style = KairosTextStyles.Navigation,
+                                    color = KairosColors.Success,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        PreloadStatus.RESOLVING -> {
+                            Text(
+                                text = stringResource(R.string.player_up_next_preparing),
+                                style = KairosTextStyles.Navigation,
+                                color = KairosColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+
+                Text(
+                    text = "${info.episodeCode} · ${info.title}",
+                    style = KairosTextStyles.CardTitle,
+                    color = KairosColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (isCountingDown) {
+                    Text(
+                        text = stringResource(R.string.player_up_next_countdown, countdownSec),
+                        style = KairosTextStyles.Metadata,
+                        color = KairosColors.PrimaryLight,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (isCountingDown) {
+            KairosProgressBar(
+                progress = animatedProgress,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(KairosShapes.Chip)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(KairosSpacing.Xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onPlayNow,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 42.dp),
+                shape = KairosShapes.Button,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KairosColors.PlayButton,
+                    contentColor = KairosColors.OnPlayButton
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.player_up_next_play_now),
+                    style = KairosTextStyles.Button,
+                    color = KairosColors.OnPlayButton,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier.heightIn(min = 42.dp),
+                shape = KairosShapes.Button,
+                border = BorderStroke(1.dp, KairosColors.Border),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = KairosColors.Surface.copy(alpha = 0.72f),
+                    contentColor = KairosColors.TextSecondary
+                )
+            ) {
+                Text(
+                    text = stringResource(R.string.player_up_next_cancel),
+                    style = KairosTextStyles.Button,
+                    color = KairosColors.TextSecondary,
+                    maxLines = 1
                 )
             }
         }

@@ -4,12 +4,12 @@
 
 ## TMDB-Zugang
 
-Die Apps zeigen den **TMDB API Read Access Token (v4)** als Einrichtungsschritt. Die Prüfung ruft TMDBs `configuration`-Endpunkt auf. Intern erkennt der Client auch ältere 32-stellige Hex-API-Schlüssel und verwendet dafür den TMDB-Parameter `api_key`. Andernfalls sendet er den Token als Bearer-Header. Der auf dem Gerät hinterlegte Token hat Vorrang vor `BuildConfig.DEV_TMDB_TOKEN`. Ein vorhandener Entwicklungs-Token erfüllt beim ersten Start bereits die Bedingung für den Katalog. [TMDB-Client](../shared/src/jvmSharedMain/kotlin/de/kairos/shared/catalog/TmdbClient.kt) · [Zugangsdaten und Priorität](../shared/src/androidMain/kotlin/de/kairos/shared/storage/KairosPreferences.kt)
+Ein persönlicher Token hat Vorrang. Nach dem Entfernen gilt wieder der mitgelieferte Token. Nur wenn beide fehlen, zeigen die Apps den **TMDB API Read Access Token (v4)** als Einrichtungsschritt. Die Prüfung ruft TMDBs `configuration`-Endpunkt auf. Intern erkennt der Client auch ältere 32-stellige Hex-API-Schlüssel und verwendet dafür den TMDB-Parameter `api_key`. Andernfalls sendet er den Token als Bearer-Header. [TMDB-Client](../shared/src/jvmSharedMain/kotlin/de/kairos/shared/catalog/TmdbClient.kt) · [Zugangsdaten und Priorität](../shared/src/androidMain/kotlin/de/kairos/shared/storage/KairosPreferences.kt)
 
 ## Katalog und Detaildaten
 
 - **Sprache, Typ und IDs.** TMDB-Anfragen nutzen überwiegend `de-DE`, bei einigen Film-Listen zusätzlich Region `DE`. Der Parser unterscheidet Filme und Serien. TMDB-ID, Originaltitel, Jahr und verfügbare IMDb-ID sind die Eingaben für die spätere Quellensuche.
-- **Details und Folgen.** Filmdetails bündeln Besetzung, Videos, ähnliche Titel, externe IDs und Freigaben. Serien verwenden die entsprechenden TV-Daten und Altersfreigaben. Folgen werden pro Staffel separat abgefragt. Für ClearLogos werden, wenn nötig, zusätzliche Bilder mit deutschen, englischen und sprachneutralen Varianten abgefragt.
+- **Details und Folgen.** Filmdetails bündeln Besetzung, Videos, ähnliche Titel, externe IDs und Freigaben. Serien verwenden die entsprechenden TV-Daten und Altersfreigaben. Folgen werden pro Staffel separat abgefragt. Für ClearLogos ruft `TmdbClient.logoUrl(...)` auf TV und Mobile (Startseiten-Hero und Detailseite) zusätzliche Bilder mit deutschen, englischen und sprachneutralen Varianten ab.
 - **Vorschläge.** Beide Apps wählen bis zu drei unterschiedliche TMDB-Titel aus zuletzt aktualisiertem Fortschritt und der Merkliste. Der Client mischt die Empfehlungen je Titel abwechselnd, filtert die Ausgangstitel aus und ergänzt bei weniger als zwölf kombinierten Treffern TMDB-Trends derselben Seite. Doppelte Titel werden am Ende entfernt.
 - **Cache.** Der TMDB-Client hält HTTP-Antworten pro Anfragepfad zehn Minuten im Arbeitsspeicher. Wenn der Token über die App-Einrichtung geändert wird, leert die UI den Cache. HTTP 401 und 403 behandelt der Client als fehlende oder ungültige Autorisierung.
 
@@ -17,15 +17,17 @@ Die Apps zeigen den **TMDB API Read Access Token (v4)** als Einrichtungsschritt.
 
 ## Lokale Speicherung
 
-Mobile und TV haben eigene Android-Paket-IDs und damit getrennte App-Daten. Beide nutzen dieselbe Speicherschicht.
+Mobile und TV haben eigene Android-Paket-IDs und damit getrennte App-Daten. Beide nutzen dieselbe gemeinsame Speicherschicht; Mobile ergänzt diese um den lokalen Offline-Download-Speicher.
 
 | Daten | Ablage und Inhalt |
 | --- | --- |
-| App-Einstellungen | Private `SharedPreferences` unter `kairos-mobile-prefs`. Darin liegen unter anderem Quellenauswahl, Autoplay, DNS, Startseitenreihen, letzte Suchen, Update-Kanal und deaktivierte Anbieter-IDs. |
+| App-Einstellungen | Private `SharedPreferences` unter `kairos-mobile-prefs`. Darin liegen unter anderem Quellenauswahl, Autoplay, Nachtmodus, Tempo, DNS, Startseitenreihen, letzte Suchen, Update-Kanal und deaktivierte Anbieter-IDs. |
 | Bibliothek | Ein JSON-Zustand in `SharedPreferences` unter `kairos-library`. Er enthält Merkliste, Fortschritt, anstehende Trakt-Änderungen und die zuletzt bekannte Remote-Merkliste. Bei nicht lesbarem Gesamtzustand wird ein leerer Zustand geladen. |
 | TMDB-, GitHub- und Trakt-Zugangsdaten | Jeweils eigener verschlüsselter Datensatz im privaten `noBackupFilesDir`. `UpdateToken` schreibt mit `AtomicFile` und nutzt AES-GCM mit einem Schlüssel aus dem Android Keystore. |
+| Download-Metadaten (Mobile) | Private `SharedPreferences` unter `kairos-downloads` (`DownloadMetadataStore`). Speichert Titel-Metadaten, `LibraryItem`-Zuordnungen und pro Download benötigte HTTP-Header als JSON. |
+| Offline-Mediendaten (Mobile) | Media3-`SimpleCache` mit `NoOpCacheEvictor` unter `<externalFilesDir\|filesDir>/kairos-downloads` samt `StandaloneDatabaseProvider` und `DefaultDownloadIndex` (`KairosDownloadHub`). |
 
-[Einstellungen](../shared/src/androidMain/kotlin/de/kairos/shared/storage/KairosPreferences.kt) · [Bibliotheksspeicher](../shared/src/androidMain/kotlin/de/kairos/tv/SyncLibraryStorage.kt) · [Token-Speicher](../shared/src/androidMain/kotlin/de/kairos/tv/UpdateToken.kt) · [Trakt-Zugangsdaten](../shared/src/androidMain/kotlin/de/kairos/tv/TraktCredentialStore.kt)
+[Einstellungen](../shared/src/androidMain/kotlin/de/kairos/shared/storage/KairosPreferences.kt) · [Bibliotheksspeicher](../shared/src/androidMain/kotlin/de/kairos/tv/SyncLibraryStorage.kt) · [Token-Speicher](../shared/src/androidMain/kotlin/de/kairos/tv/UpdateToken.kt) · [Trakt-Zugangsdaten](../shared/src/androidMain/kotlin/de/kairos/tv/TraktCredentialStore.kt) · [Download-Metadaten](../mobile/src/main/kotlin/de/kairos/mobile/downloads/DownloadMetadataStore.kt) · [Download-Cache](../mobile/src/main/kotlin/de/kairos/mobile/downloads/KairosDownloadHub.kt)
 
 ## Fortschritt und Weiterschauen
 

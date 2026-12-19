@@ -1,6 +1,6 @@
 # Kairos
 
-Kairos ist eine private Film- und Serien-App für Android Mobile und Android TV bzw. Google TV. Beide Apps laden Kataloge, Suche und Folgeninformationen aus TMDB. Beim Abspielen suchen sie auf dem Gerät nach Medienquellen bei den aktivierten Anbietern. Media3 übernimmt die Wiedergabe der gefundenen URLs.
+Kairos ist eine private Film- und Serien-App für Android Mobile und Android TV bzw. Google TV. Beide Apps laden Kataloge, Suche, ClearLogos und Folgeninformationen aus TMDB. Beim Abspielen suchen sie auf dem Gerät nach Medienquellen bei den aktivierten Anbietern. Media3 übernimmt die Wiedergabe (auf Mobile auch vollständig offline aus lokalen Downloads) inklusive TheIntroDB-v4-Erkennung, UpNext mit automatischem Staffelwechsel und Echtzeit-DSP-Nachtmodus.
 
 ## Installation auf Android TV / Google TV
 
@@ -50,20 +50,20 @@ adb install -r Kairos-TV.apk
 
 ### Erste Einrichtung und Updates
 
-Beim ersten Start richtest du deinen TMDB-Token direkt per Fernbedienung oder bequem per Smartphone über den [QR-Code im lokalen WLAN](docs/tv.md#einrichtung-mit-fernbedienung-oder-qr-code) ein. Spätere Aktualisierungen lassen sich direkt in der App unter **Einstellungen → Updates & Info** laden ([Releases und In-App-Updates](docs/updates.md)).
+Mit einem mitgelieferten oder gespeicherten TMDB-Token öffnet sich der Katalog direkt. Einen eigenen Token hinterlegst du optional im Mobilprofil oder am TV in den Einstellungen per Fernbedienung oder bequem per Smartphone über den [QR-Code im lokalen WLAN](docs/tv.md#einrichtung-mit-fernbedienung-oder-qr-code) ein. Spätere Aktualisierungen lassen sich direkt in der App unter **Einstellungen → Updates & Info** laden ([Releases und In-App-Updates](docs/updates.md)).
 
 ## Handbuch
 
-Die Kapitel beschreiben den Code von `dev` und verlinken auf die jeweiligen Implementierungen. Der letzte ausgewertete Anwendungsstand ist `fafe028`.
+Die Kapitel beschreiben den aktuellen Implementierungsstand im Code und verlinken direkt auf die jeweiligen Quelldateien.
 
 | Kapitel | Inhalt |
 | --- | --- |
 | [Architektur](docs/architektur.md) | Module, Abhängigkeiten, Datenfluss und Einstiegspunkte im Code |
-| [Android Mobile](docs/mobile.md) | Einrichtung, Navigation, Startseite, Entdecken, Details und Profil |
+| [Android Mobile](docs/mobile.md) | Einrichtung, ClearLogos, Startseite, Entdecken, Details, Offline-Downloads, Bibliothek und Profil |
 | [Android TV](docs/tv.md) | Einrichtung per Fernbedienung oder QR-Code, Ansichten, Fokus und Einstellungen |
-| [Wiedergabe](docs/wiedergabe.md) | Quellenwahl, Fortsetzen, Wechsel zur nächsten Folge, Fehlerbehandlung und Bedienung |
+| [Wiedergabe](docs/wiedergabe.md) | Quellenwahl, Offline-Start, Abspannerkennung, UpNext, Staffelwechsel, Preloading, Nachtmodus-DSP und Bedienung |
 | [Streaming-Engine und Anbieter](docs/streaming.md) | Unterstützte Medientypen, Titelabgleich, Hoster-Auflösung, Domains und Diagnose |
-| [Katalog, Bibliothek und Trakt](docs/katalog-bibliothek.md) | TMDB, Speicherorte, Fortschrittsregeln, Weiterschauen und Synchronisierung |
+| [Katalog, Bibliothek und Trakt](docs/katalog-bibliothek.md) | TMDB, Speicherorte (inkl. Offline-Downloads), Fortschrittsregeln, Weiterschauen und Synchronisierung |
 | [Netzwerk und Cast](docs/netzwerk-cast.md) | DNS, Netzwerkgrenzen und die beiden Wege vom Handy zum TV |
 | [Releases und In-App-Updates](docs/updates.md) | GitHub Actions, Versionscodes, Signaturen, Updateprüfung und Installation |
 | [Entwicklung und Tests](docs/entwicklung.md) | Lokal bauen und installieren, Testabdeckung und manuelle Prüfungen |
