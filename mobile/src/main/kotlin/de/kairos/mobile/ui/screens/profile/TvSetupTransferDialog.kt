@@ -62,7 +62,7 @@ fun TvSetupTransferDialog(
 
     // Lokale Daten aus Kairos Mobile einmalig für die Vorschau auslesen
     val localData = remember(container) {
-        val tmdb = container.preferences.effectiveTmdbToken()
+        val tmdb = if (settings.hasCustomTmdbToken) container.preferences.effectiveTmdbToken() else null
         val trakt = container.sync.exportTraktCredentials()
         val github = runCatching { UpdateToken(container.appContext).read()?.trim()?.takeIf(String::isNotBlank) }.getOrNull()
         val accounts = settings.providerAccountEmails.keys.mapNotNull { id ->

@@ -108,6 +108,12 @@ class ProfileViewModel(
         _uiState.update { it.copy(providerAccountMessage = "$providerName-Zugangsdaten entfernt.") }
     }
 
+    fun clearTmdbToken() {
+        container.preferences.clearTmdbToken()
+        container.tmdb.clearCache()
+        _uiState.update { it.copy(tmdbMessage = null) }
+    }
+
     fun saveTmdbToken(rawToken: String, onSuccess: () -> Unit = {}) {
         val trimmed = rawToken.trim()
         if (trimmed.isBlank()) {

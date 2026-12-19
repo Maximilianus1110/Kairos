@@ -50,7 +50,7 @@ adb install -r Kairos-TV.apk
 
 ### Erste Einrichtung und Updates
 
-Beim ersten Start richtest du deinen TMDB-Token direkt per Fernbedienung oder bequem per Smartphone über den [QR-Code im lokalen WLAN](docs/tv.md#einrichtung-mit-fernbedienung-oder-qr-code) ein. Spätere Aktualisierungen lassen sich direkt in der App unter **Einstellungen → Updates & Info** laden ([Releases und In-App-Updates](docs/updates.md)).
+Mit einem mitgelieferten oder gespeicherten TMDB-Token öffnet sich der Katalog direkt. Einen eigenen Token hinterlegst du optional im Mobilprofil oder am TV in den Einstellungen per Fernbedienung oder bequem per Smartphone über den [QR-Code im lokalen WLAN](docs/tv.md#einrichtung-mit-fernbedienung-oder-qr-code) ein. Spätere Aktualisierungen lassen sich direkt in der App unter **Einstellungen → Updates & Info** laden ([Releases und In-App-Updates](docs/updates.md)).
 
 ## Handbuch
 

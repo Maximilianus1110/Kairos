@@ -4,7 +4,7 @@
 
 ## TMDB-Zugang
 
-Die Apps zeigen den **TMDB API Read Access Token (v4)** als Einrichtungsschritt. Die Prüfung ruft TMDBs `configuration`-Endpunkt auf. Intern erkennt der Client auch ältere 32-stellige Hex-API-Schlüssel und verwendet dafür den TMDB-Parameter `api_key`. Andernfalls sendet er den Token als Bearer-Header. Der auf dem Gerät hinterlegte Token hat Vorrang vor `BuildConfig.DEV_TMDB_TOKEN`. Ein vorhandener Entwicklungs-Token erfüllt beim ersten Start bereits die Bedingung für den Katalog. [TMDB-Client](../shared/src/jvmSharedMain/kotlin/de/kairos/shared/catalog/TmdbClient.kt) · [Zugangsdaten und Priorität](../shared/src/androidMain/kotlin/de/kairos/shared/storage/KairosPreferences.kt)
+Ein persönlicher Token hat Vorrang. Nach dem Entfernen gilt wieder der mitgelieferte Token. Nur wenn beide fehlen, zeigen die Apps den **TMDB API Read Access Token (v4)** als Einrichtungsschritt. Die Prüfung ruft TMDBs `configuration`-Endpunkt auf. Intern erkennt der Client auch ältere 32-stellige Hex-API-Schlüssel und verwendet dafür den TMDB-Parameter `api_key`. Andernfalls sendet er den Token als Bearer-Header. [TMDB-Client](../shared/src/jvmSharedMain/kotlin/de/kairos/shared/catalog/TmdbClient.kt) · [Zugangsdaten und Priorität](../shared/src/androidMain/kotlin/de/kairos/shared/storage/KairosPreferences.kt)
 
 ## Katalog und Detaildaten
 

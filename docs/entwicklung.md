@@ -25,6 +25,8 @@ adb shell am start -n de.kairos.tv/.MainActivity
 
 Bei mehreren angeschlossenen Geräten lässt sich das Ziel mit `adb -s <seriennummer>` wählen. Eine bestehende Installation lässt sich nur ersetzen, wenn Paket und Signatur zusammenpassen und der Versionscode die Installation erlaubt.
 
+Für Releases benötigt GitHub Actions das Repository-Secret `KAIROS_TMDB_TOKEN` (alternativ `TMDB_TOKEN`). Der Token ist aus der APK auslesbar. Verwende einen eigenen Lesezugang für die App.
+
 Optional kann `KAIROS_TMDB_TOKEN` für lokale Builds in `local.properties` oder als Umgebungsvariable gesetzt werden. Der Gradle-Build liest zuerst die Datei und verwendet die Umgebungsvariable, wenn der Eintrag fehlt. Der Wert wird in die APK eingebettet. Für das normale Einrichten auf einem Gerät speichert die App den eingegebenen Token im privaten App-Speicher. [Mobile-Gradle](../mobile/build.gradle.kts) · [TV-Gradle](../tv/build.gradle.kts) · [TMDB-Einrichtung](katalog-bibliothek.md#tmdb-zugang)
 
 ## Automatische Prüfungen

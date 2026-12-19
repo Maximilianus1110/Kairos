@@ -6,7 +6,7 @@ Die App `de.kairos.tv` baut Katalog, Details und Player in einer Compose-Activit
 
 ## Einrichtung mit Fernbedienung oder QR-Code
 
-Beim ersten Start benötigt die App einen wirksamen TMDB-Token. Die TV-Einrichtung nimmt den Token direkt an oder zeigt einen QR-Code. Später ist **QR-Code öffnen** unter **Einstellungen → Konten & Katalog** verfügbar.
+Die Einrichtung erscheint nur, wenn weder ein eigener noch ein mitgelieferter TMDB-Token verfügbar ist. Die TV-Einrichtung nimmt den Token direkt an oder zeigt einen QR-Code. Später ist **QR-Code öffnen** unter **Einstellungen → Konten & Katalog** verfügbar.
 
 Der QR-Code verweist auf ein Formular im selben lokalen Netz. Der Dialog startet dafür einen lokalen HTTP-Server mit zufälligem URL-Token. Schließen des Dialogs beendet den Server. Das Formular zeigt vorhandene Zugangsdaten als Status an und bietet folgende Eingaben.
 

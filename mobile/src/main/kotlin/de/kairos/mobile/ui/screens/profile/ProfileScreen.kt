@@ -791,6 +791,16 @@ fun ProfileScreen(
                         style = KairosTextStyles.Metadata,
                         color = KairosColors.TextSecondary
                     )
+                    if (state.settings.hasCustomTmdbToken) {
+                        TextButton(
+                            enabled = !state.tmdbValidating,
+                            onClick = {
+                                viewModel.clearTmdbToken()
+                                showTmdbDialog = false
+                                onTmdbTokenUpdated()
+                            }
+                        ) { Text("Eigenen Token entfernen") }
+                    }
                     OutlinedTextField(
                         value = tmdbInput,
                         onValueChange = { tmdbInput = it },
