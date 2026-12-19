@@ -13,8 +13,10 @@ import de.kairos.shared.model.MediaKind
 import de.kairos.shared.model.TmdbGenres
 import de.kairos.shared.model.TmdbItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +53,7 @@ data class HomeRail(
 data class HomeUiState(
     val activeFilter: HomeFilter = HomeFilter.FOR_YOU,
     val heroItems: List<TmdbItem> = emptyList(),
+    val heroLogos: Map<String, String?> = emptyMap(),
     val rails: List<HomeRail> = emptyList(),
     val sectionOrder: List<HomeSectionId> = HomeSectionId.DefaultOrder,
     val hiddenSections: Set<HomeSectionId> = HomeSectionId.DefaultHidden,
@@ -83,6 +86,7 @@ class HomeViewModel(
 
     private val sectionRailCache = mutableMapOf<HomeSectionId, HomeRail>()
     private val loadingMoreRailIds = mutableSetOf<String>()
+    private var heroLogosJob: Job? = null
 
     init {
         observeLibrary()
@@ -170,9 +174,11 @@ class HomeViewModel(
     }
 
     fun refresh() {
+        heroLogosJob?.cancel()
         container.tmdb.clearCache()
         sectionRailCache.clear()
         loadingMoreRailIds.clear()
+        _uiState.update { it.copy(heroLogos = emptyMap()) }
         loadFilter(_uiState.value.activeFilter)
     }
 
@@ -329,6 +335,7 @@ class HomeViewModel(
     }
 
     private fun loadFilter(filter: HomeFilter) {
+        heroLogosJob?.cancel()
         loadingMoreRailIds.clear()
         _uiState.update {
             it.copy(activeFilter = filter, isLoading = true, errorMessage = null, unauthorized = false)
@@ -414,6 +421,7 @@ class HomeViewModel(
                         unauthorized = false
                     )
                 }
+                loadHeroLogos(hero)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: TmdbUnauthorizedException) {
@@ -430,6 +438,40 @@ class HomeViewModel(
                         isLoading = false,
                         errorMessage = e.message ?: "Katalog konnte nicht geladen werden."
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * Lädt transparente TMDB-ClearLogos für die sichtbaren Hero-Einträge asynchron und parallel,
+     * damit die Startseite sofort rendert und Logos weich einblenden.
+     */
+    private fun loadHeroLogos(items: List<TmdbItem>) {
+        heroLogosJob?.cancel()
+        val knownKeys = _uiState.value.heroLogos.keys
+        val missing = items
+            .distinctBy { it.stableKey }
+            .filter { it.stableKey !in knownKeys }
+        if (missing.isEmpty()) return
+
+        heroLogosJob = viewModelScope.launch {
+            supervisorScope {
+                missing.forEach { item ->
+                    launch {
+                        val resolved = try {
+                            container.tmdb.logoUrl(item.kind, item.id)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        ensureActive()
+                        _uiState.update { state ->
+                            if (item.stableKey in state.heroLogos) state
+                            else state.copy(heroLogos = state.heroLogos + (item.stableKey to resolved))
+                        }
+                    }
                 }
             }
         }

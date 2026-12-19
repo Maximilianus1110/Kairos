@@ -4,6 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.kairos.mobile.KairosAppContainer
 import de.kairos.mobile.MobilePlaybackRequest
+import de.kairos.mobile.downloads.DownloadEntry
+import de.kairos.mobile.downloads.DownloadMetadata
+import de.kairos.mobile.downloads.KairosDownloadStatus
+import de.kairos.mobile.downloads.episodeDownloadKey
+import de.kairos.mobile.downloads.movieDownloadId
 import de.kairos.shared.model.MediaKind
 import de.kairos.shared.model.ResolvedMediaSource
 import de.kairos.shared.model.SourceResolutionUpdate
@@ -13,14 +18,18 @@ import de.kairos.shared.model.TmdbEpisode
 import de.kairos.tv.LibraryProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 data class DetailsUiState(
     val details: TmdbDetails? = null,
+    val logoUrl: String? = null,
     val selectedSeason: Int = 1,
     val episodes: List<TmdbEpisode> = emptyList(),
     val isEpisodesLoading: Boolean = false,
@@ -29,6 +38,10 @@ data class DetailsUiState(
     val inWatchlist: Boolean = false,
     val resumeProgress: LibraryProgress? = null,
     val episodeProgress: Map<String, LibraryProgress> = emptyMap(),
+    val movieDownload: DownloadEntry? = null,
+    val episodeDownloads: Map<String, DownloadEntry> = emptyMap(),
+    val resolvingDownloadKey: String? = null,
+    val downloadFeedback: String? = null,
     val isQuickResolving: Boolean = false,
     val resolutionNotice: String? = null,
     val sourceSheetTargetTitle: String? = null,
@@ -51,10 +64,43 @@ class DetailsViewModel(
     private var seasonJob: Job? = null
     private var resolveJob: Job? = null
     private var backgroundEnrichJob: Job? = null
+    private var downloadResolveJob: Job? = null
 
     init {
         loadDetails()
         observeLibrary()
+        observeDownloads()
+    }
+
+    private fun observeDownloads() {
+        viewModelScope.launch {
+            container.downloads.entries.collect { entries ->
+                val movieEntry = if (mediaKind == MediaKind.MOVIE) {
+                    entries.firstOrNull { it.metadata.downloadId == movieDownloadId(tmdbId) }
+                } else {
+                    null
+                }
+                val epMap = if (mediaKind == MediaKind.SERIES) {
+                    buildMap<String, DownloadEntry> {
+                        entries.filter {
+                            it.metadata.mediaKind == MediaKind.SERIES && it.metadata.showTmdbId == tmdbId
+                        }.forEach { entry ->
+                            val s = entry.metadata.seasonNumber ?: return@forEach
+                            val e = entry.metadata.episodeNumber ?: return@forEach
+                            put(episodeDownloadKey(s, e), entry)
+                        }
+                    }
+                } else {
+                    emptyMap()
+                }
+                _uiState.update {
+                    it.copy(
+                        movieDownload = movieEntry,
+                        episodeDownloads = epMap
+                    )
+                }
+            }
+        }
     }
 
     private fun observeLibrary() {
@@ -93,7 +139,16 @@ class DetailsViewModel(
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         viewModelScope.launch {
             try {
-                val loaded = container.tmdb.details(mediaKind, tmdbId)
+                // Details und transparentes ClearLogo parallel laden; Logo-Fehler blockieren niemals die Detailseite.
+                val (loaded, resolvedLogoUrl) = supervisorScope {
+                    val detailsDeferred = async { container.tmdb.details(mediaKind, tmdbId) }
+                    val logoDeferred = async {
+                        runCatching { container.tmdb.logoUrl(mediaKind, tmdbId) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                    }
+                    detailsDeferred.await() to logoDeferred.await()
+                }
                 val lib = container.sync.library.value
                 val inWatchlist = lib.contains(loaded.toLibraryItem())
                 val movieResume = if (loaded.kind == MediaKind.MOVIE) {
@@ -116,6 +171,7 @@ class DetailsViewModel(
                 _uiState.update {
                     it.copy(
                         details = loaded,
+                        logoUrl = resolvedLogoUrl,
                         selectedSeason = initialSeason,
                         inWatchlist = inWatchlist,
                         resumeProgress = movieResume,
@@ -165,9 +221,13 @@ class DetailsViewModel(
         _uiState.update { it.copy(resolutionNotice = null) }
     }
 
+    fun clearDownloadFeedback() {
+        _uiState.update { it.copy(downloadFeedback = null) }
+    }
+
     /**
      * Hauptaktion „Abspielen / Fortsetzen“ auf der Detailseite.
-     * Bei Serien wird automatisch die nächste passende Episode gewählt.
+     * Nutzt bei abgeschlossenem Offline-Download sofort die lokale Kopie ohne xStream-Auflösung.
      */
     fun onPrimaryPlay(fromStart: Boolean = false, onOpenPlayer: () -> Unit) {
         val details = _uiState.value.details ?: return
@@ -175,6 +235,12 @@ class DetailsViewModel(
             val targetEpisode = findContinueEpisode() ?: _uiState.value.episodes.firstOrNull() ?: return
             onPlayEpisode(targetEpisode, fromStart = fromStart, onOpenPlayer = onOpenPlayer)
         } else {
+            val completedDownload = _uiState.value.movieDownload?.takeIf { it.isOfflinePlayable }
+                ?: container.downloads.findCompletedDownload(MediaKind.MOVIE, details.id)
+            if (completedDownload != null) {
+                startOffline(completedDownload, details, episode = null, fromStart = fromStart, onOpenPlayer = onOpenPlayer)
+                return
+            }
             val mode = container.preferences.state.value.sourceSelectionMode
             if (mode == SourceSelectionMode.ALWAYS_ASK) {
                 openSourcePicker(episode = null)
@@ -186,6 +252,18 @@ class DetailsViewModel(
 
     fun onPlayEpisode(episode: TmdbEpisode, fromStart: Boolean = false, onOpenPlayer: () -> Unit) {
         val details = _uiState.value.details ?: return
+        val key = episodeDownloadKey(episode.seasonNumber, episode.episodeNumber)
+        val completedDownload = _uiState.value.episodeDownloads[key]?.takeIf { it.isOfflinePlayable }
+            ?: container.downloads.findCompletedDownload(
+                mediaKind = MediaKind.SERIES,
+                tmdbId = details.id,
+                seasonNumber = episode.seasonNumber,
+                episodeNumber = episode.episodeNumber
+            )
+        if (completedDownload != null) {
+            startOffline(completedDownload, details, episode = episode, fromStart = fromStart, onOpenPlayer = onOpenPlayer)
+            return
+        }
         val mode = container.preferences.state.value.sourceSelectionMode
         if (mode == SourceSelectionMode.ALWAYS_ASK) {
             openSourcePicker(episode = episode)
@@ -193,6 +271,199 @@ class DetailsViewModel(
             quickPlayEpisode(details, episode, fromStart, onOpenPlayer)
         }
     }
+
+    private fun startOffline(
+        entry: DownloadEntry,
+        details: TmdbDetails,
+        episode: TmdbEpisode?,
+        fromStart: Boolean,
+        onOpenPlayer: () -> Unit
+    ) {
+        val currentEpisodes = if (episode != null) _uiState.value.episodes else emptyList()
+        if (fromStart) {
+            val request = container.downloads.buildOfflinePlaybackRequest(
+                entry = entry,
+                resumePositionMs = 0L,
+                seasonEpisodes = currentEpisodes,
+                details = details.takeIf { episode != null },
+                episode = episode
+            )
+            container.startPlayback(request)
+        } else {
+            container.startOfflinePlayback(
+                entry = entry,
+                details = details.takeIf { episode != null },
+                episode = episode,
+                seasonEpisodes = currentEpisodes
+            )
+        }
+        onOpenPlayer()
+    }
+
+    /**
+     * Startet, pausiert, setzt fort oder wiederholt den Offline-Download für den aktuellen Film.
+     */
+    fun downloadMovie() {
+        val details = _uiState.value.details ?: return
+        val existing = _uiState.value.movieDownload
+        if (existing != null) {
+            when (existing.status) {
+                KairosDownloadStatus.QUEUED,
+                KairosDownloadStatus.DOWNLOADING -> pauseDownload(existing.downloadId)
+                KairosDownloadStatus.PAUSED -> resumeDownload(existing.downloadId)
+                KairosDownloadStatus.FAILED -> retryDownload(existing.downloadId)
+                KairosDownloadStatus.COMPLETED,
+                KairosDownloadStatus.REMOVING -> Unit
+            }
+            return
+        }
+        if (_uiState.value.resolvingDownloadKey == MOVIE_DOWNLOAD_KEY) return
+
+        downloadResolveJob?.cancel()
+        val enabledIds = container.preferences.enabledProviderIds(
+            container.resolver.availableProviders().map { it.id }
+        )
+        _uiState.update { it.copy(resolvingDownloadKey = MOVIE_DOWNLOAD_KEY, downloadFeedback = null) }
+        downloadResolveJob = viewModelScope.launch {
+            try {
+                val resolvedUpdate = container.resolver.resolveMovie(
+                    title = details.title,
+                    originalTitle = details.originalTitle,
+                    year = details.year,
+                    imdbId = details.imdbId,
+                    enabledProviderIds = enabledIds
+                ).firstOrNull { it.sources.isNotEmpty() || !it.isLoading }
+
+                val bestSource = resolvedUpdate?.sources?.firstOrNull()
+                if (bestSource != null) {
+                    container.downloads.enqueue(DownloadMetadata.forMovie(details, bestSource))
+                    _uiState.update { it.copy(resolvingDownloadKey = null, downloadFeedback = null) }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            resolvingDownloadKey = null,
+                            downloadFeedback = resolvedUpdate?.fallbackGate?.userMessage()
+                                ?: "Keine geeignete Quelle für den Download gefunden."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { state ->
+                    if (state.resolvingDownloadKey == MOVIE_DOWNLOAD_KEY) {
+                        state.copy(resolvingDownloadKey = null)
+                    } else {
+                        state
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        resolvingDownloadKey = null,
+                        downloadFeedback = e.message ?: "Keine geeignete Quelle für den Download gefunden."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Startet, pausiert, setzt fort oder wiederholt den Offline-Download für eine einzelne Episode.
+     */
+    fun downloadEpisode(episode: TmdbEpisode) {
+        val details = _uiState.value.details ?: return
+        val key = episodeDownloadKey(episode.seasonNumber, episode.episodeNumber)
+        val existing = _uiState.value.episodeDownloads[key]
+        if (existing != null) {
+            when (existing.status) {
+                KairosDownloadStatus.QUEUED,
+                KairosDownloadStatus.DOWNLOADING -> pauseDownload(existing.downloadId)
+                KairosDownloadStatus.PAUSED -> resumeDownload(existing.downloadId)
+                KairosDownloadStatus.FAILED -> retryDownload(existing.downloadId)
+                KairosDownloadStatus.COMPLETED,
+                KairosDownloadStatus.REMOVING -> Unit
+            }
+            return
+        }
+        if (_uiState.value.resolvingDownloadKey == key) return
+
+        downloadResolveJob?.cancel()
+        val enabledIds = container.preferences.enabledProviderIds(
+            container.resolver.availableProviders().map { it.id }
+        )
+        _uiState.update { it.copy(resolvingDownloadKey = key, downloadFeedback = null) }
+        downloadResolveJob = viewModelScope.launch {
+            try {
+                val resolvedUpdate = container.resolver.resolveEpisode(
+                    seriesTitle = details.title,
+                    originalSeriesTitle = details.originalTitle,
+                    seriesYear = details.year,
+                    seriesImdbId = details.imdbId,
+                    seasonNumber = episode.seasonNumber,
+                    episodeNumber = episode.episodeNumber,
+                    enabledProviderIds = enabledIds
+                ).firstOrNull { it.sources.isNotEmpty() || !it.isLoading }
+
+                val bestSource = resolvedUpdate?.sources?.firstOrNull()
+                if (bestSource != null) {
+                    container.downloads.enqueue(DownloadMetadata.forEpisode(details, episode, bestSource))
+                    _uiState.update { it.copy(resolvingDownloadKey = null, downloadFeedback = null) }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            resolvingDownloadKey = null,
+                            downloadFeedback = resolvedUpdate?.fallbackGate?.userMessage()
+                                ?: "Keine geeignete Quelle für den Download gefunden."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { state ->
+                    if (state.resolvingDownloadKey == key) {
+                        state.copy(resolvingDownloadKey = null)
+                    } else {
+                        state
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        resolvingDownloadKey = null,
+                        downloadFeedback = e.message ?: "Keine geeignete Quelle für den Download gefunden."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Plant einen Download direkt für eine im Quellenwahl-Sheet ausgewählte Quelle.
+     */
+    fun downloadSpecificSource(source: ResolvedMediaSource, episode: TmdbEpisode? = null) {
+        val details = _uiState.value.details ?: return
+        val targetEpisode = if (details.kind == MediaKind.SERIES) {
+            episode ?: _uiState.value.sourceSheetEpisode
+        } else {
+            null
+        }
+        val metadata = if (targetEpisode != null) {
+            DownloadMetadata.forEpisode(details, targetEpisode, source)
+        } else {
+            DownloadMetadata.forMovie(details, source)
+        }
+        container.downloads.enqueue(metadata)
+        _uiState.update { it.copy(downloadFeedback = null) }
+        dismissSourcePicker()
+    }
+
+    fun pauseDownload(downloadId: String) = container.downloads.pause(downloadId)
+
+    fun resumeDownload(downloadId: String) = container.downloads.resume(downloadId)
+
+    fun retryDownload(downloadId: String) = container.downloads.retry(downloadId)
+
+    fun removeDownload(downloadId: String) = container.downloads.remove(downloadId)
 
     /**
      * Öffnet das Quellenwahl-Bottom-Sheet und streamt live alle aufgelösten xStream-Hoster.
@@ -400,5 +671,9 @@ class DetailsViewModel(
         return episodes.firstOrNull { ep ->
             progress["${ep.seasonNumber}:${ep.episodeNumber}"]?.seen != true
         } ?: episodes.first()
+    }
+
+    companion object {
+        const val MOVIE_DOWNLOAD_KEY = "movie"
     }
 }

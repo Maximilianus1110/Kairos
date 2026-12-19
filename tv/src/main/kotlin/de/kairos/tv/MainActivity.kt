@@ -16,6 +16,9 @@ import de.kairos.shared.catalog.ContinueWatchingPlanner
 import de.kairos.shared.catalog.IntroDbClient
 import de.kairos.shared.catalog.TmdbClient
 import de.kairos.shared.model.*
+import de.kairos.shared.player.NextEpisodePreloader
+import de.kairos.shared.player.NextEpisodeResolver
+import de.kairos.shared.player.NextEpisodeTarget
 import de.kairos.shared.player.PlayerFormatters
 import de.kairos.shared.storage.KairosPreferences
 import de.kairos.shared.stream.KairosStreamResolver
@@ -170,12 +173,21 @@ private fun MainActivity.TvExperience(
     var playbackCounter by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<TvPlaybackSession?>(null) }
     var segments by remember { mutableStateOf<List<PlaybackSegment>>(emptyList()) }
+    var nextEpisodeTarget by remember { mutableStateOf<NextEpisodeTarget?>(null) }
+    val nextEpisodePreloader = remember { NextEpisodePreloader() }
+    val preloadedState by nextEpisodePreloader.state.collectAsState()
+
+    DisposableEffect(nextEpisodePreloader) {
+        onDispose { nextEpisodePreloader.clear() }
+    }
 
     // Lokaler WLAN-Cast-Empfänger für direkte Übergabe von Kairos Mobile -> Kairos TV
     DisposableEffect(Unit) {
         val castServer = TvCastReceiverServer(applicationContext) { incoming ->
             runOnUiThread {
                 resolveJob?.cancel()
+                nextEpisodePreloader.cancel()
+                nextEpisodeTarget = null
                 sourcePicker = null
                 showQrSetup = false
                 detailNotice = ""
@@ -219,6 +231,8 @@ private fun MainActivity.TvExperience(
 
     fun closePlayer() {
         resolveJob?.cancel()
+        nextEpisodePreloader.cancel()
+        nextEpisodeTarget = null
         playing = null
         segments = emptyList()
         detailNotice = ""
@@ -231,7 +245,8 @@ private fun MainActivity.TvExperience(
         seasonEpisodes: List<TmdbEpisode>,
         libraryItem: LibraryItem,
         sources: List<PlaybackSource>,
-        fromStart: Boolean
+        fromStart: Boolean,
+        initialSegments: List<PlaybackSegment> = emptyList()
     ) {
         val resume = if (fromStart) null else library.progressFor(libraryItem)?.takeIf { !it.seen }
         val playerTitle = if (episode != null) {
@@ -241,7 +256,8 @@ private fun MainActivity.TvExperience(
             details.title
         }
         playbackCounter++
-        segments = emptyList()
+        segments = initialSegments
+        nextEpisodeTarget = null
         sourcePicker = null
         detailNotice = ""
         notice = ""
@@ -265,6 +281,7 @@ private fun MainActivity.TvExperience(
         openPickerImmediately: Boolean
     ) {
         resolveJob?.cancel()
+        nextEpisodePreloader.cancel()
         val enabledIds = prefs.enabledProviderIds(allProviderIds)
         val libraryItem = episode?.toLibraryItem(details) ?: details.toLibraryItem()
         val subtitle = if (episode != null) {
@@ -387,6 +404,97 @@ private fun MainActivity.TvExperience(
             fromStart = fromStart,
             openPickerImmediately = alwaysAsk
         )
+    }
+
+    fun syncSeasonSelectionIfDetailsMatch(seriesId: Int, target: NextEpisodeTarget) {
+        if (activeDetails?.id == seriesId) {
+            val seasonNumber = target.episode.seasonNumber
+            if (target.seasonEpisodes.isNotEmpty()) {
+                seasonEpisodesMap = seasonEpisodesMap + (seasonNumber to target.seasonEpisodes)
+            }
+            selectedSeason = seasonNumber
+        }
+    }
+
+    fun playNextTarget(active: TvPlaybackSession, target: NextEpisodeTarget) {
+        resolveJob?.cancel()
+        resolveJob = scope.launch {
+            val enabledIds = prefs.enabledProviderIds(allProviderIds)
+            val nextLibraryItem = target.episode.toLibraryItem(active.details)
+            var startedSessionId: Int? = null
+            var pendingLateSources: List<PlaybackSource>? = null
+            var pendingLateSegments: List<PlaybackSegment>? = null
+
+            val onLateSources: (List<ResolvedMediaSource>) -> Unit = { lateResolved ->
+                val latePlayback = lateResolved.map(ResolvedMediaSource::toPlaybackSource)
+                if (latePlayback.isNotEmpty()) {
+                    runOnUiThread {
+                        val sid = startedSessionId
+                        if (sid != null) {
+                            playing?.takeIf { it.sessionId == sid }?.let { current ->
+                                val merged = (current.sources + latePlayback).distinctBy(PlaybackSource::url)
+                                playing = current.copy(sources = merged)
+                            }
+                        } else {
+                            pendingLateSources = latePlayback
+                        }
+                    }
+                }
+            }
+            val onLateSegments: (List<PlaybackSegment>) -> Unit = { lateSegments ->
+                if (lateSegments.isNotEmpty()) {
+                    runOnUiThread {
+                        val sid = startedSessionId
+                        if (sid != null) {
+                            if (playing?.sessionId == sid) {
+                                segments = lateSegments
+                            }
+                        } else {
+                            pendingLateSegments = lateSegments
+                        }
+                    }
+                }
+            }
+
+            if (nextEpisodePreloader.statusFor(active.details.id, target, enabledIds) == PreloadStatus.RESOLVING) {
+                detailNotice = "Nächste Folge wird vorbereitet …"
+            }
+
+            val preloaded = nextEpisodePreloader.awaitReadyOrNull(
+                seriesDetailsId = active.details.id,
+                target = target,
+                onLateSources = onLateSources,
+                enabledProviderIds = enabledIds,
+                onLateSegments = onLateSegments,
+            )
+
+            if (playing?.sessionId != active.sessionId) return@launch
+
+            syncSeasonSelectionIfDetailsMatch(active.details.id, target)
+
+            if (preloaded != null && preloaded.resolvedSources.isNotEmpty()) {
+                val baseSources = preloaded.resolvedSources.map(ResolvedMediaSource::toPlaybackSource)
+                val initialSources = (baseSources + pendingLateSources.orEmpty()).distinctBy(PlaybackSource::url)
+                val initialSegments = pendingLateSegments?.takeIf { it.isNotEmpty() } ?: preloaded.segments
+                launchPlayerWithSources(
+                    details = active.details,
+                    episode = target.episode,
+                    seasonEpisodes = target.seasonEpisodes,
+                    libraryItem = nextLibraryItem,
+                    sources = initialSources,
+                    fromStart = false,
+                    initialSegments = initialSegments,
+                )
+                startedSessionId = playbackCounter
+            } else {
+                startPlayback(
+                    details = active.details,
+                    episode = target.episode,
+                    seasonEpisodes = target.seasonEpisodes,
+                    fromStart = false,
+                )
+            }
+        }
     }
 
     val bucketPages = remember { mutableMapOf<String, Int>() }
@@ -629,15 +737,43 @@ private fun MainActivity.TvExperience(
         }
     }
 
-    // 6. IntroDB Skip-Segmente für laufende Episoden laden
+    // 6. IntroDB-Segmente & nächste Episode (inkl. automatischem Staffelwechsel) für laufende Episoden laden
     LaunchedEffect(playing?.sessionId) {
-        val active = playing ?: return@LaunchedEffect
-        val ep = active.episode ?: return@LaunchedEffect
-        val fetched = runCatching {
-            introDb.fetchSegments(active.details.id, ep.seasonNumber, ep.episodeNumber)
-        }.getOrDefault(emptyList())
-        if (playing?.sessionId == active.sessionId) {
-            segments = fetched
+        val active = playing ?: run {
+            nextEpisodeTarget = null
+            return@LaunchedEffect
+        }
+        val ep = active.episode
+        if (ep == null || active.isCastSession || active.details.id <= 0) {
+            nextEpisodeTarget = null
+            return@LaunchedEffect
+        }
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        supervisorScope {
+            if (segments.isEmpty()) {
+                launch {
+                    val fetched = runCatching {
+                        introDb.fetchSegments(active.details.id, ep.seasonNumber, ep.episodeNumber)
+                    }.getOrDefault(emptyList())
+                    if (playing?.sessionId == active.sessionId && fetched.isNotEmpty()) {
+                        segments = fetched
+                    }
+                }
+            }
+            launch {
+                val resolved = NextEpisodeResolver.resolveNext(
+                    seriesDetails = active.details,
+                    currentEpisode = ep,
+                    currentSeasonEpisodes = active.seasonEpisodes,
+                    fetchSeasonEpisodes = { showId, seasonNum ->
+                        tmdb.seasonEpisodes(showId, seasonNum)
+                    },
+                    todayIsoDate = today,
+                )
+                if (playing?.sessionId == active.sessionId) {
+                    nextEpisodeTarget = resolved
+                }
+            }
         }
     }
 
@@ -1008,12 +1144,34 @@ private fun MainActivity.TvExperience(
         }
 
         playing?.let { active ->
-            val currentIdx = active.episode?.let { ep ->
-                active.seasonEpisodes.indexOfFirst {
-                    it.seasonNumber == ep.seasonNumber && it.episodeNumber == ep.episodeNumber
+            val enabledProviderIds = remember(allProviderIds, settings.disabledProviderIds) {
+                prefs.enabledProviderIds(allProviderIds)
+            }
+            val currentNextTarget = nextEpisodeTarget?.takeIf {
+                !active.isCastSession && active.episode != null
+            }
+            val preloadStatus = remember(currentNextTarget, preloadedState, active.details.id, enabledProviderIds) {
+                if (currentNextTarget == null) {
+                    PreloadStatus.IDLE
+                } else {
+                    nextEpisodePreloader.statusFor(
+                        seriesDetailsId = active.details.id,
+                        target = currentNextTarget,
+                        enabledProviderIds = enabledProviderIds,
+                    )
                 }
-            } ?: -1
-            val nextEpisode = if (currentIdx >= 0) active.seasonEpisodes.getOrNull(currentIdx + 1) else null
+            }
+            val upNextInfo = remember(
+                currentNextTarget,
+                preloadStatus,
+                active.details.backdropUrl,
+                active.details.posterUrl,
+            ) {
+                currentNextTarget?.toUpNextInfo(
+                    preloadStatus = preloadStatus,
+                    fallbackArtworkUrl = active.details.backdropUrl ?: active.details.posterUrl,
+                )
+            }
 
             key(active.sessionId) {
                 KairosPlayer(
@@ -1034,13 +1192,27 @@ private fun MainActivity.TvExperience(
                             active = isCurrent
                         )
                     },
-                    hasNext = nextEpisode != null,
+                    hasNext = currentNextTarget != null,
+                    upNextInfo = upNextInfo,
                     autoPlayNext = settings.autoPlayNext,
                     nightModeEnabled = settings.nightMode,
                     playbackSpeed = settings.playbackSpeed,
                     notice = detailNotice.takeIf(String::isNotBlank),
                     onNightModeChanged = prefs::setNightMode,
                     onPlaybackSpeedChanged = prefs::setPlaybackSpeed,
+                    onPrepareNextEpisode = {
+                        val target = currentNextTarget
+                        if (target != null && !active.isCastSession) {
+                            nextEpisodePreloader.prepare(
+                                seriesDetails = active.details,
+                                target = target,
+                                enabledProviderIds = enabledProviderIds,
+                                resolver = resolver,
+                                introDb = introDb,
+                                scope = scope,
+                            )
+                        }
+                    },
                     onProgress = { event, progress ->
                         if (!active.isCastSession) {
                             sync.saveProgress(
@@ -1057,8 +1229,8 @@ private fun MainActivity.TvExperience(
                         }
                     },
                     onNext = {
-                        nextEpisode?.let { next ->
-                            startPlayback(active.details, next, active.seasonEpisodes, fromStart = false)
+                        currentNextTarget?.let { target ->
+                            playNextTarget(active, target)
                         }
                     },
                     onEpisode = { epKey ->
@@ -1066,6 +1238,7 @@ private fun MainActivity.TvExperience(
                             "${it.seasonNumber}:${it.episodeNumber}" == epKey
                         }
                         if (target != null && target != active.episode) {
+                            nextEpisodePreloader.cancel()
                             startPlayback(active.details, target, active.seasonEpisodes, fromStart = false)
                         }
                     },

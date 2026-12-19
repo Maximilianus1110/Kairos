@@ -7,11 +7,11 @@
 | Client | Verwendung | DNS-Pfad |
 | --- | --- | --- |
 | Engine-`siteClient` | HTML-Anbieter, Player- und Embed-Seiten | Der in der App gewählte Resolver. Weiterleitungen im Seitenabruf werden einzeln verarbeitet und geprüft. |
-| Engine-`mediaClient` | Media3 auf Mobile und TV sowie der Mobile-Relayserver für Google Cast | Der in der App gewählte Resolver. Der Medienclient erlaubt automatische Weiterleitungen. |
+| Engine-`mediaClient` | Media3 auf Mobile und TV, Mobile-Offline-Downloads (`KairosDownloadHub`) sowie der Mobile-Relayserver für Google Cast | Der in der App gewählte Resolver. Der Medienclient erlaubt automatische Weiterleitungen. |
 | Eigene HTTP-Clients | TMDB, TheIntroDB, Trakt, GitHub und der separate JSON-Zugriff für Netzkino und Internet Archive | Die jeweiligen `HttpURLConnection`-Aufrufe nutzen nicht den Engine-Resolver. |
-| Lokales Netzwerk | QR-Einrichtung und direkte Cast-Übergabe | Lokale IP-Adressen und Android Network Service Discovery für die Kairos-Gerätesuche. |
+| Lokales Netzwerk | QR-Einrichtung (inkl. `kairos://tv-setup`-Transfer aus Mobile) und direkte Cast-Übergabe | Lokale IP-Adressen (private IPv4-Validierung) und Android Network Service Discovery für die Kairos-Gerätesuche. |
 
-Voreingestellt ist **Cloudflare DNS-over-HTTPS**. Unter den Netzwerkeinstellungen stehen außerdem Google, Quad9 und System-DNS zur Wahl. Im DoH-Modus fragt der Resolver den gewählten Dienst an. Bei einer leeren oder fehlgeschlagenen Antwort folgen Google und Quad9, soweit noch nicht versucht, und am Ende System-DNS. Erfolgreiche DoH-Antworten bleiben mit ihrer begrenzten Gültigkeit im Arbeitsspeicher. Ein Moduswechsel leert diesen Cache. [DNS und HTTP-Clients](../engine/src/jvmMain/kotlin/KairosDns.kt) · [JSON-Anfragen](../engine/src/jvmMain/kotlin/Providers.kt)
+Voreingestellt ist **Cloudflare DNS-over-HTTPS**. Unter den Netzwerkeinstellungen stehen außerdem Google, Quad9 und System-DNS zur Wahl. Im DoH-Modus fragt der Resolver den gewählten Dienst an. Bei einer leeren oder fehlgeschlagenen Antwort folgen Google und Quad9, soweit noch nicht versucht, und am Ende System-DNS. Erfolgreiche DoH-Antworten bleiben mit ihrer begrenzten Gültigkeit im Arbeitsspeicher. Ein Moduswechsel leert diesen Cache. [DNS und HTTP-Clients](../engine/src/jvmMain/kotlin/KairosDns.kt) · [JSON-Anfragen](../engine/src/jvmMain/kotlin/Providers.kt) · [Download-Hub](../mobile/src/main/kotlin/de/kairos/mobile/downloads/KairosDownloadHub.kt)
 
 ## Cast auf ein laufendes Kairos TV
 

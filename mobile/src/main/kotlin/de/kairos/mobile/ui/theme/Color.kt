@@ -41,6 +41,22 @@ object KairosColors {
         )
     )
 
+    /**
+     * Verlauf für das höhere Detail-Banner: dezenter oberer Schutz für Statusleiste & Zurück-Button,
+     * klarer Artwork-Bereich in der Mitte (~18 %–50 %) und weicher Übergang in den Hintergrund (#070B12)
+     * hinter ClearLogo und Metadaten.
+     */
+    val DetailsBackdropScrim: Brush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to Background.copy(alpha = 0.42f),
+            0.18f to Color.Transparent,
+            0.50f to Color.Transparent,
+            0.70f to Background.copy(alpha = 0.68f),
+            0.88f to Background.copy(alpha = 0.94f),
+            1.00f to Background
+        )
+    )
+
     val HeroScrim: Brush = Brush.verticalGradient(
         colorStops = arrayOf(
             0.00f to Background.copy(alpha = 0.35f),

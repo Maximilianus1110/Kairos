@@ -163,7 +163,8 @@ fun HomeScreen(
                                         artworkUrl = item.posterUrl ?: item.backdropUrl,
                                         metadataLine = viewModel.formatHeroMetadata(item),
                                         inWatchlist = item.stableKey in state.watchlistKeys,
-                                        hasResume = (state.progressByKey[item.stableKey] ?: 0f) > 0.01f
+                                        hasResume = (state.progressByKey[item.stableKey] ?: 0f) > 0.01f,
+                                        logoUrl = state.heroLogos[item.stableKey]
                                     )
                                 }
                                 HeroCarousel(
