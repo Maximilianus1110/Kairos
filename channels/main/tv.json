@@ -2,11 +2,11 @@
   "branch": "main",
   "channel": "main",
   "app": "tv",
-  "versionName": "0.6.0",
-  "versionCode": 10018,
-  "commitSha": "0bfea13",
-  "commitMessage": "Merge pull request #2 from Maximilianus1110/dev ",
-  "builtAt": "2026-12-18T19:11:45Z",
+  "versionName": "0.7.0",
+  "versionCode": 10022,
+  "commitSha": "98c8a7b",
+  "commitMessage": "Merge dev into main for Kairos 0.7.0 ",
+  "builtAt": "2026-12-19T07:07:50Z",
   "apkPath": "channels/main/Kairos-TV.apk",
-  "apkSize": 3372482
+  "apkSize": 3405250
 }

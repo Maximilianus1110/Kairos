@@ -2,11 +2,11 @@
   "branch": "main",
   "channel": "main",
   "app": "mobile",
-  "versionName": "0.2.0",
-  "versionCode": 10018,
-  "commitSha": "0bfea13",
-  "commitMessage": "Merge pull request #2 from Maximilianus1110/dev ",
-  "builtAt": "2026-12-18T19:11:45Z",
+  "versionName": "0.3.0",
+  "versionCode": 10022,
+  "commitSha": "98c8a7b",
+  "commitMessage": "Merge dev into main for Kairos 0.7.0 ",
+  "builtAt": "2026-12-19T07:07:50Z",
   "apkPath": "channels/main/Kairos-Mobile.apk",
-  "apkSize": 4762671
+  "apkSize": 4925891
 }
