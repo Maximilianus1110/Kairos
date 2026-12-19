@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import de.kairos.mobile.cast.KairosCastManager
+import de.kairos.mobile.downloads.DownloadEntry
+import de.kairos.mobile.downloads.KairosDownloadHub
 import de.kairos.shared.catalog.IntroDbClient
 import de.kairos.shared.catalog.TmdbClient
 import de.kairos.shared.model.ResolvedMediaSource
@@ -15,6 +17,7 @@ import de.kairos.shared.storage.KairosPreferences
 import de.kairos.shared.stream.KairosStreamResolver
 import de.kairos.tv.AndroidSyncRepository
 import de.kairos.tv.LibraryItem
+import de.kairos.tv.PlaybackSegment
 import de.kairos.tv.PlaybackSource
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -38,7 +41,9 @@ data class MobilePlaybackRequest(
     val initialProgressFraction: Float? = null,
     val seriesDetails: TmdbDetails? = null,
     val seasonEpisodes: List<TmdbEpisode> = emptyList(),
-    val activeEpisode: TmdbEpisode? = null
+    val activeEpisode: TmdbEpisode? = null,
+    val offlineDownloadId: String? = null,
+    val initialSegments: List<PlaybackSegment> = emptyList()
 )
 
 /**
@@ -51,6 +56,7 @@ class KairosAppContainer(context: Context) {
     val resolver = KairosStreamResolver()
     val introDb = IntroDbClient()
     val sync: AndroidSyncRepository = AndroidSyncRepository.get(appContext)
+    val downloads: KairosDownloadHub = KairosDownloadHub.get(appContext)
     val castManager = KairosCastManager(appContext)
 
     private val _playback = MutableStateFlow<MobilePlaybackRequest?>(null)
@@ -58,6 +64,31 @@ class KairosAppContainer(context: Context) {
 
     fun startPlayback(request: MobilePlaybackRequest) {
         _playback.value = request
+    }
+
+    /**
+     * Startet die Offline-Wiedergabe eines abgeschlossenen Downloads inkl. gespeicherter Fortsetzungsposition.
+     */
+    fun startOfflinePlayback(
+        entry: DownloadEntry,
+        details: TmdbDetails? = null,
+        episode: TmdbEpisode? = null,
+        seasonEpisodes: List<TmdbEpisode> = emptyList()
+    ) {
+        val progress = sync.library.value.progressFor(entry.metadata.libraryItem)?.takeIf { !it.seen }
+        val resumeMs = progress?.positionMs?.coerceAtLeast(0L) ?: 0L
+        val resumeFraction = progress
+            ?.takeIf { it.positionMs <= 0L && it.progressPercent > 0.0 }
+            ?.let { (it.progressPercent / 100.0).toFloat().coerceIn(0f, 0.99f) }
+        val request = downloads.buildOfflinePlaybackRequest(
+            entry = entry,
+            resumePositionMs = resumeMs,
+            seasonEpisodes = seasonEpisodes,
+            details = details,
+            episode = episode,
+            resumeProgressFraction = resumeFraction
+        )
+        startPlayback(request)
     }
 
     fun updatePlaybackSources(sessionId: Long, sources: List<ResolvedMediaSource>) {

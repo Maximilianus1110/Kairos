@@ -74,6 +74,7 @@ fun KairosAppNavHost(
     val homeListState = rememberLazyListState()
     val discoverGridState = rememberLazyGridState()
     val watchlistGridState = rememberLazyGridState()
+    val downloadsListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val profileListState = rememberLazyListState()
 
@@ -222,8 +223,10 @@ fun KairosAppNavHost(
                     LibraryScreen(
                         viewModel = libraryViewModel,
                         watchlistGridState = watchlistGridState,
+                        downloadsListState = downloadsListState,
                         historyListState = historyListState,
                         onOpenDetails = ::openDetails,
+                        onOpenPlayer = ::openPlayer,
                         onOpenDiscover = { navigateToTab(KairosTab.DISCOVER) }
                     )
                 }
