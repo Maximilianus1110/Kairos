@@ -2,11 +2,11 @@
   "branch": "dev",
   "channel": "dev",
   "app": "mobile",
-  "versionName": "0.2.0-dev.17",
-  "versionCode": 10017,
-  "commitSha": "708438b",
-  "commitMessage": "Harden and prioritize VOE resolver and extend Mixdrop/VidHide/Vidmoly support ",
-  "builtAt": "2026-12-18T18:49:52Z",
+  "versionName": "0.2.0-dev.19",
+  "versionCode": 10019,
+  "commitSha": "90f2fe5",
+  "commitMessage": "Merge pull request #3 from Maximilianus1110/feat/upnext-nightmode-mobile-downloads ",
+  "builtAt": "2026-12-19T04:54:59Z",
   "apkPath": "channels/dev/Kairos-Mobile.apk",
-  "apkSize": 4762675
+  "apkSize": 4925891
 }
